@@ -4,8 +4,11 @@ body{margin:0;background:#0d151f;color:var(--ink);font:16px/1.5 system-ui,sans-s
 .wrap{width:min(1100px,93%);margin:auto}
 header{border-bottom:1px solid var(--line);padding:16px 0;margin-bottom:28px}
 .brand{font-size:1.2rem;letter-spacing:-.04em;margin-right:auto}
-.brand span,small,a,.score,b{color:var(--mint)}
-.brand span{font-size:1.45em;vertical-align:middle}
+small,a,.score,b{color:var(--mint)}
+#run{min-height:50px;padding-inline:22px;font-size:1rem}
+#listing-title{scroll-margin-top:16px}
+#report:empty{display:none}
+#report{color:var(--mint)}
 .row,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:clamp(16px,2vw,26px);margin-bottom:14px}
 .hero{background:linear-gradient(105deg,#132937 30%,#245059);position:relative;overflow:hidden;padding:clamp(22px,4vw,48px);isolation:isolate}
@@ -47,6 +50,8 @@ footer{padding:28px 0}
 .login main{width:min(420px,94%)}
 @media(max-width:760px){
 .summary{display:block}
+#run{flex:1 1 160px}
+input,select,textarea{font-size:1rem}
 #model{order:3;width:100%}
 .hero{padding-bottom:28vw}
 svg{width:74%}

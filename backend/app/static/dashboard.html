@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Project Seattle · Dashboard</title>
+<title>Project Seattle - Dashboard</title>
 <link rel="stylesheet" href="/static/style.css"><script defer src="/static/dashboard.js"></script>
 </head>
 <body>
 <header><div class="wrap row">
-<strong class="brand"><span aria-hidden="true">◈</span> Project Seattle</strong>
-<span id="model" role="status">Checking provider…</span>
+<strong class="brand">Project Seattle</strong>
+<span id="model" role="status">Checking the provider...</span>
 <button id="logout">Sign out</button></div></header>
 <main class="wrap">
 <section class="panel hero" aria-label="Objective tracker">
@@ -23,43 +23,43 @@
 </svg>
 <small>OBJECTIVE TRACKER</small>
 <h1>Seattle software job</h1>
-<div id="objective" role="status">Loading your objective…</div>
+<div id="objective" role="status">Loading your objective...</div>
 </section>
 <div class="summary">
-<div id="metrics" class="panel row" role="status">Loading pipeline…</div>
+<div id="metrics" class="panel row" role="status">Loading your pipeline...</div>
 <form id="fund" class="panel">
-<label for="saved">Move fund · <span id="goal">Loading…</span></label>
-<progress id="progress" aria-label="Move fund progress"></progress>
+<label for="saved">Moving fund: <span id="goal">Loading...</span></label>
+<progress id="progress" aria-label="Moving fund progress"></progress>
 <div class="row"><input id="saved" aria-label="Dollars saved" type="number" min="0" step="1" required placeholder="USD saved"><button disabled>Update</button></div>
 <div role="status"></div>
 </form></div>
 <nav aria-label="Workspace">
 <a href="#listings">Listings</a><a href="#pipeline">Pipeline</a>
-<a href="#reminders">Reminders</a><a href="#discover">Discover</a>
+<a href="#reminders">Reminders</a><a href="#discover">Add listing</a>
 </nav>
 <section id="listings">
-<div class="row"><h2>Listings</h2><a href="#discover">+ Add listing</a></div>
+<div class="row"><h2 id="listing-title" tabindex="-1">Listings</h2>
+<button id="run" class="primary">Discover jobs</button></div>
+<div id="last" role="status">Checking the last search...</div>
+<p id="report" role="status"></p>
 <div class="row filters">
-<label>Search<input type="search" id="search" placeholder="Role, company, skill…"></label>
+<label>Search<input type="search" id="search" placeholder="Role, company or skill..."></label>
 <label>Source<select id="source"><option value="">All sources</option></select></label>
 <label>Stage<select id="stage"><option value="">All stages</option></select></label>
 <label>Sort by<select id="sort"><option value="score">Best match</option><option value="new">Newest</option></select></label>
-</div><p id="count" role="status"></p><div id="results">Loading listings…</div>
+</div><p id="count" role="status"></p><div id="results">Loading listings...</div>
 </section>
-<section id="pipeline" hidden><h2>Pipeline</h2><p>Record submissions here after you apply. Moving back to saved clears the application date.</p>
-<div id="stages">Loading applications…</div></section>
-<section id="reminders" hidden><h2>Reminders</h2><p>Applied with no activity for at least seven days.</p>
-<div id="waiting">Loading reminders…</div></section>
-<section id="discover" hidden><h2>Discover</h2>
-<div class="panel"><h3>Public job boards</h3><div id="last" role="status">Checking last run…</div>
-<button id="run">Run discovery</button><p id="report" role="status"></p></div>
+<section id="pipeline" hidden><h2>Pipeline</h2><p>Record submissions here after you apply. Moving an application back to Saved clears the application date.</p>
+<div id="stages">Loading applications...</div></section>
+<section id="reminders" hidden><h2>Reminders</h2><p>These applications have had no activity for at least seven days.</p>
+<div id="waiting">Loading reminders...</div></section>
+<section id="discover" hidden><h2>Add a listing</h2>
 <form class="panel" id="import">
-<h3>Add a listing</h3>
 <p>LinkedIn and Indeed are recommendation-only. These links are never fetched. Other public pages may be read once to fill missing fields.</p>
 <label>Public listing URL<input type="url" name="url" required></label>
 <div class="row"><label>Title<input name="title"></label><label>Company<input name="company"></label><label>Location<input name="location"></label></div>
 <label>Description<textarea name="description" rows="4"></textarea></label>
-<p>Optional fields override extraction. Manual entry requires title and company and skips fetching.</p>
+<p>Your entries take priority over imported details. To add a listing without loading the page, enter the URL, job title and company, then choose Add manually.</p>
 <div class="row"><button class="primary" value="import">Import URL</button><button value="manual">Add manually</button></div>
 <p role="status"></p>
 </form></section>

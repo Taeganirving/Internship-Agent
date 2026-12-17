@@ -125,8 +125,12 @@ class Stage4(IsolatedDatabase):
             for path in ("/", "/login", "/static/dashboard.js", "/static/style.css"):
                 page = local.get(path)
                 self.assertEqual(page.status_code, 200)
-                self.assertNotRegex(page.text, r"https?://|innerHTML")
+                self.assertNotRegex(page.text, r"https?://|innerHTML|[·—…↗◈•]")
             html = local.get("/").text
+            listings = html.split('<section id="listings">')[1].split('</section>')[0]
+            self.assertIn('id="run" class="primary">Discover jobs', listings)
+            self.assertIn('id="report" role="status"', listings)
+            self.assertIn('id="listing-title" tabindex="-1"', listings)
             for marker in ("Objective tracker", "Listings", "Pipeline", "Reminders", "Discover",
                            "recommendation-only"):
                 self.assertIn(marker, html)

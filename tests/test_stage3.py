@@ -22,6 +22,34 @@ IMPORT = "/internships/import"
 
 
 class Filters(unittest.TestCase):
+    def test_graduate_only(self):
+        for description in ("PhD required", "PhD required, Python preferred",
+                            "Master’s degree required", "MS degree required",
+                            "Currently pursuing a Ph.D./Master's", "Must be a graduate student",
+                            "Minimum education: Masters in CS", "Open to doctoral candidates"):
+            with self.subTest(description=description):
+                self.assertEqual(discover.decide(JOB | dict(description=description)),
+                                 (False, "graduate_degree"))
+        for suffix in ("Ph.D.", "Masters", "Doctoral"):
+            self.assertEqual(discover.decide(JOB | dict(title=JOB["title"] + " " + suffix)),
+                             (False, "graduate_degree"))
+
+    def test_undergraduate_eligible(self):
+        for description in ("Master's preferred, Bachelor's required", "BS in CS required",
+                            "Pursuing a Bachelor's or Master's degree", "B.S./M.S./Ph.D.",
+                            "Bachelor's degree, master's degree or equivalent experience",
+                            "Mastery of master data", "Work with a Scrum Master", "PhD preferred",
+                            "Collaborate with PhD researchers"):
+            with self.subTest(description=description):
+                self.assertTrue(discover.decide(JOB | dict(description=description))[0])
+        self.assertTrue(discover.decide(JOB | dict(title="Software Intern - Scrum Master"))[0])
+
+    def test_manual_degree_penalty(self):
+        base = discover.score(JOB)
+        match = discover.score(JOB | dict(description=JOB["description"] + ". PhD required"))
+        self.assertEqual(match.match_score, base.match_score - 10)
+        self.assertIn("Graduate degree", match.explanation)
+
     def test_decisions(self):
         for change, expected in [
             ({}, True), (dict(title="Software Engineer I", location="Hybrid in Bellevue, Washington"), True),

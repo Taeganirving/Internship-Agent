@@ -205,7 +205,7 @@ class Update(BaseModel):
         if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
             raise ValueError("Use YYYY-MM-DD")
         if date.fromisoformat(value) > now().date():
-            raise ValueError("Cannot apply in the future")
+            raise ValueError("The application date cannot be in the future")
         return value
 
 
@@ -287,14 +287,14 @@ def track(item: Application, db: Database):
     except sqlite3.IntegrityError as error:
         if error.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:
             raise HTTPException(404, "Listing not found") from error
-        raise HTTPException(409, "Already tracking listing") from error
+        raise HTTPException(409, "You are already tracking this listing") from error
     return application(db, result.lastrowid)
 
 
 @router.patch("/applications/{id}")
 def update(id: Id, item: Update, db: Database):
     if not item.model_fields_set or ("stage" in item.model_fields_set and item.stage is None):
-        raise HTTPException(422, "Provide stage or date_applied")
+        raise HTTPException(422, "Enter a stage or application date")
     db.execute("BEGIN IMMEDIATE")
     previous = application(db, id)
     stage = item.stage or previous["stage"]

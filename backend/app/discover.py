@@ -12,7 +12,7 @@ import httpx
 
 from . import database, sources
 from .profile import PROFILE
-from .scoring import RuleScorer, mentions
+from .scoring import RuleScorer, graduate_only, mentions
 
 
 def stamp():
@@ -35,6 +35,8 @@ def decide(job, allow_remote=False):
     if re.search(r"\b(sales|recruit\w*|marketing|finance|accountant|mechanical|hardware|"
                  r"electrical|designer|customer success|legal|operations|business development|human resources|account executive)\b", title, re.I):
         return False, "unrelated"
+    if graduate_only(title, job["description"]):
+        return False, "graduate_degree"
     technical = re.search(r"\b(data|platform|systems|cloud|ML|AI|security|embedded|avionics|"
                           r"machine learning|full[ -]stack|front[ -]end|back[ -]end) engineer\w*\b", title, re.I)
     if not (mentions(title, PROFILE.targets) or technical or

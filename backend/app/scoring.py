@@ -26,6 +26,34 @@ def mentions(text, terms):
         rf"(?<!\w){re.escape(term)}(?![\w+#])", text, re.I)]
 
 
+GRADUATE = re.compile(
+    r"\b(?:phd|doctoral|doctorate|master['’]?s|master of science|graduate[ -](?:students?|degree|program)|"
+    r"(?<!\d )ms(?=\s+(?:degree|required|students?|program|in\b|or phd)|\s*[/,]|$))\b", re.I)
+UNDERGRAD = re.compile(r"\b(?:bachelor(?:['’]?s)?|bs|ba|bsc|undergrad(?:uate)?s?)\b", re.I)
+
+
+def graduate_only(title, description):
+    # Board adapters may flatten HTML lists. Keep titles and sentences independent.
+    for is_title, text in ((True, title), (False, description)):
+        text = re.sub(r"\b(ph|[bm])\.([dsa])\b\.?", r"\1\2", text, flags=re.I)
+        for part in re.split(r"[.!?;\n]", text):
+            degree = GRADUATE.search(part)
+            if not degree or UNDERGRAD.search(part):
+                continue
+            before, after = part[:degree.start()], part[degree.end():]
+            if (re.search(r"\b(?:preferred(?: qualifications)?|optional|nice to have)[: -]*$", before, re.I)
+                    or re.match(r"[ ,:-]*(?:degree\s+)?(?:(?:is|strongly)\s+)?"
+                                r"(?:preferred|optional|a plus|nice to have|not required)\b", after, re.I)):
+                continue
+            if (is_title or re.search(r"\b(?:requires?|required|must|minimum|education|qualifications?|"
+                                      r"pursuing|enrolled|seeking|working toward[s]?|only)\b", part, re.I)
+                    or not before.strip(" -•:*")
+                    or re.match(r"[ -]+(?:students?|candidates?|interns?|program|degree)\b", after, re.I)
+                    or re.match(r"graduate[ -]student", degree.group(), re.I)):
+                return True
+    return False
+
+
 class RuleScorer:
     def __init__(self, profile: Profile = PROFILE):
         self.profile = profile
@@ -52,6 +80,8 @@ class RuleScorer:
              f"Graduation ({year}), listing mentions " + (", ".join(years) or "no cohort")),
             (min(25, 5 * len(overlap)), "Matching skills: " + (", ".join(overlap) or "none found")),
         ]
+        if graduate_only(title, description):
+            components.append((-10, "Graduate degree required or targeted"))
         raw = sum(points for points, _ in components)
         score = max(0, min(100, raw))
         explanation = ". ".join(f"{reason} ({points:+d})" for points, reason in components)

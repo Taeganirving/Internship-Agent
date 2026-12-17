@@ -23,7 +23,7 @@ python3 -m unittest discover -s tests -v
 APP_ENV=development python3 -m uvicorn backend.app.main:app --host 127.0.0.1 --no-proxy-headers
 ```
 
-Installation needs a package source or cache. With the supplied sandbox packages, skip installation and set `export PYTHONPATH="$HOME/.local/lib/python3.12/site-packages"` before tests or startup. Tests use temporary databases. The service uses private, Git-ignored `backend/internships.db`. No API key is needed. Open `http://127.0.0.1:8000/` for the dashboard. Use Listings for ranking, analysis and saved drafts, Pipeline to record stages and dates, Reminders for follow-up and Discover for board runs, link imports or manual entry. The objective shows current counts and an editable move fund starting at zero. Offline use supports manual entry and rules. Discovery, public page extraction and hosted inference need connectivity.
+Installation needs a package source or cache. With the supplied sandbox packages, skip installation and set `export PYTHONPATH="$HOME/.local/lib/python3.12/site-packages"` before tests or startup. Tests use temporary databases. The service uses private, Git-ignored `backend/internships.db`. No API key is needed. Open `http://127.0.0.1:8000/` for the dashboard. Use Listings for job discovery, ranking, analysis and saved drafts, Pipeline to record stages and dates, Reminders for follow-up and Add listing for link imports or manual entry. The objective shows current counts and an editable move fund starting at zero. Offline use supports manual entry and rules. Discovery, public page extraction and hosted inference need connectivity.
 
 ## Try a listing
 
@@ -73,7 +73,7 @@ Stages are `saved`, `applied`, `interviewing`, `offer` and `rejected`. Sent coun
 
 ## How ranking works
 
-[Profile settings](backend/app/profile.py) hold Taegan’s education, experience, skills, target terms and cities. [RuleScorer](backend/app/scoring.py) matches words without regard to case. A recognized Seattle-area city adds 25, target terms 20, early-career wording 20 and each matching skill 5 up to 25. A graduation year match adds 10, a different stated cohort subtracts 10 and no cohort scores zero. A senior title or experience signal such as “5+ years” subtracts 40 once. The total is limited to 0–100.
+[Profile settings](backend/app/profile.py) hold Taegan’s education, experience, skills, target terms and cities. [RuleScorer](backend/app/scoring.py) matches words without regard to case. A recognized Seattle-area city adds 25, target terms 20, early-career wording 20 and each matching skill 5 up to 25. A graduation year match adds 10, a different stated cohort subtracts 10 and no cohort scores zero. A senior title or experience signal such as “5+ years” subtracts 40 once. A graduate-degree requirement or graduate-only audience subtracts 10 points on manually added listings. The total is limited to 0–100.
 
 The score ranks listings for review. It cannot establish eligibility or distinguish every preferred skill from a requirement. Gaps come from a finite vocabulary and carry no separate penalty. Experience and degree inform drafts. Existing scores stay as recorded when settings change.
 
@@ -139,7 +139,7 @@ Edit [SOURCES and ENDPOINTS](backend/app/sources.py) to add a company. Find the 
 | DISCOVER_TIMEOUT_SECONDS | 20 | HTTP timeout in seconds, greater than zero through 300. Also bounds page retrieval overall. |
 | DISCOVER_USER_AGENT | ProjectSeattle/0.4 (personal job discovery) | Printable ASCII request identifier. |
 
-Discovery checks profile cities, software and CS terms, and engineering titles. It keeps internships, early-career and other relevant roles without senior signals. It excludes senior titles, five or more years of experience and unrelated roles. These heuristics can miss matches or include a poor fit. Inspect requirements before applying. Only the rule scorer runs. Analysis and drafts remain on demand.
+Discovery checks profile cities, software and CS terms, and engineering titles. It keeps internships, early-career and other relevant roles without senior signals. It excludes senior titles, five or more years of experience and unrelated roles. It also excludes roles requiring or targeting master’s or doctoral students and graduates, while allowing explicit bachelor’s alternatives and optional graduate degrees. These heuristics can miss matches or include a poor fit. Inspect requirements before applying. Only the rule scorer runs. Analysis and drafts remain on demand.
 
 Listings match by exact URL or case and punctuation normalized company, title and location. Separate requisitions with identical details can collapse. A repeat updates last_seen_at. Changed content from the same board URL refreshes ranking and clears cached analysis. Discovery preserves manual fields, tracking and saved drafts. New discovery and URL imports store up to 20,000 description characters.
 
