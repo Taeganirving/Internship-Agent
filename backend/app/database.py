@@ -57,8 +57,17 @@ def initialize_database():
             )
         """)
         connection.execute("CREATE INDEX IF NOT EXISTS drafts_listing ON drafts(internship_id)")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS discovery_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                started_at TEXT NOT NULL, finished_at TEXT NOT NULL,
+                sources TEXT NOT NULL, totals TEXT NOT NULL
+            )
+        """)
         additions = {
-            "internships": {"explanation": "TEXT", "missing_skills": "TEXT",
+            "internships": {"source": "TEXT NOT NULL DEFAULT 'manual'",
+                            "discovered_at": "TEXT", "last_seen_at": "TEXT",
+                            "explanation": "TEXT", "missing_skills": "TEXT",
                             "analysis": "TEXT", "analysis_provider": "TEXT",
                             "analysis_model": "TEXT", "analyzed_at": "TIMESTAMP"},
             "applications": {"updated_at": "TIMESTAMP"},

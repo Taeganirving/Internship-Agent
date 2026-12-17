@@ -1,8 +1,8 @@
 # Project Seattle · Internship Agent
 
-Taegan’s goal is to sign a Seattle-area software job by graduation in April 2028. This local FastAPI app ranks internships and entry-level full-time roles, including aviation software and Amazon openings. It keeps a short list, tracks applications and shows which ones need follow-up.
+Taegan will graduate in December 2027 and aims to sign a Seattle software job offer by January 2028. This local FastAPI app ranks internships and entry-level full-time roles, including aviation software and Amazon openings. It keeps a short list, tracks applications and shows which ones need follow-up.
 
-**Listing entry is manual.** Enter the fields you have, inspect the reasons and skill gaps, then save a listing. After applying yourself, change its stage to `applied`. Check reminders when you return. Recording a stage only writes to SQLite.
+**Discover listings daily or enter them manually.** See [Stage 3](#stage-3--daily-discovery) to run a search. Enter the fields you have, inspect the reasons and skill gaps, then save a listing. After applying yourself, change its stage to `applied`. Check reminders when you return. Recording a stage only writes to SQLite.
 
 ## Boundaries
 
@@ -32,7 +32,7 @@ curl "$base/health"
 curl -H 'Content-Type: application/json' "$base/internships" -d '{
   "title":"Software Engineering Intern", "company":"Example Air",
   "location":"Seattle", "url":"https://example.org/jobs/42",
-  "description":"Class of 2028. Python, SQL and Docker."
+  "description":"Class of 2027. Python, SQL and Docker."
 }'
 curl "$base/internships?sort=match_score"
 curl "$base/internships/1"
@@ -59,7 +59,7 @@ Use the returned listing and application IDs in place of each `1` on a populated
 | PATCH /applications/{id} | Provide stage, date_applied or both. Returns the updated record. |
 | GET /applications | Tracking records including saved, newest ID first. |
 | GET /reminders | Applied records inactive for at least seven full days. No notifications are sent. |
-| GET /objective | UTC days remaining until April 1, 2028 (minimum zero), counts by current stage, total records and sent count. |
+| GET /objective | UTC days remaining until the January 1, 2028 job target (minimum zero), counts by current stage, total records and sent count. |
 
 Creates return 201. Reads and updates return 200. Errors include 403 for denied access, 404 for missing records, 409 for duplicate URLs or tracking records and 422 for invalid input. See [wire contracts](docs/api.md).
 
@@ -89,7 +89,7 @@ export GEMINI_MODEL=gemini-3.5-flash-lite
 export GEMINI_API_KEY='<placeholder>'
 ```
 
-Gemini receives only the public description and an explicit summary of skills, experience titles, degree, April 2028 graduation and Seattle target. Keep private notes and contact details out of the description. The app excludes profile name, phone, address, email, full resume and listing URL. Google may review or reuse free-tier inputs. Use local rules or a local Ollama model for private work.
+Gemini receives only the public description and an explicit summary of skills, experience titles, degree, December 2027 graduation and January 2028 Seattle job target. Keep private notes and contact details out of the description. The app excludes profile name, phone, address, email, full resume and listing URL. Google may review or reuse free-tier inputs. Use local rules or a local Ollama model for private work.
 
 ### Review a match
 
@@ -103,8 +103,52 @@ Adding or reading listings costs no model calls. Analysis below `LLM_ANALYZE_THR
 
 Check the text against `source_facts` before using it. The app rejects citations outside the verified profile and flags unfamiliar skills in its vocabulary. Cover letters also flag em dashes and colons. Warnings leave the original visible for editing. These checks cannot prove every claim or detect every invention. Taegan reviews, edits and submits personally. No draft is sent.
 
+## Stage 3 · Daily discovery
+
+Run from the repository root with the virtual environment active. Discovery reads public Greenhouse, Lever and Ashby job-board JSON. These employer-published feeds avoid login and scraping and need no keys. The 16 enabled boards are the ones Cerebro verified on December 17, 2026. Coverage depends on those employers and their current postings.
+
+```sh
+python -m backend.app.discover --dry-run --company smartsheet
+python -m backend.app.discover --source lever
+python -m backend.app.discover
+curl -X POST "$base/discover"
+curl "$base/discover/status"
+curl "$base/internships?sort=newest"
+```
+
+Choose the CLI or POST for a run. Both fetch one board at a time with no parallel requests, redirects or automatic retries. A failed board appears in the JSON summary and the rest continue. CLI exit 0 includes partial success, 1 means all boards failed, and 2 indicates a configuration, selection or storage error. Dry runs count duplicates within the preview only and never open SQLite. Normal runs record history and commit each successful board independently.
+
+For a daily run at 7 AM in the computer’s local time, adapt this optional crontab example to your checkout. No schedule is installed by the app. Keep the computer awake and set any environment overrides in cron too.
+
+```cron
+0 7 * * * cd "$HOME/workspace/internship-agent/repo" && .venv/bin/python -m backend.app.discover
+```
+
+Edit [SOURCES and ENDPOINTS](backend/app/sources.py) to add a company. Find the board token on the employer’s public ATS page. Substitute it into the matching endpoint and verify a successful JSON response, the correct employer and recognizable current jobs. For example, inspect `curl -fsS 'https://api.lever.co/v0/postings/pivotal?mode=json'`. Copy a row and enable `verified=True` only after checking it. Restart the API after edits.
+
+| Environment variable | Default | Effect |
+|---|---|---|
+| DISCOVER_ALLOW_REMOTE_US | false | Set true to include explicitly US remote locations. |
+| DISCOVER_MIN_SCORE | 0 | Minimum rule score from 0 to 100 after filtering. |
+| DISCOVER_TIMEOUT_SECONDS | 20 | HTTP timeout in seconds, greater than zero through 300. Also bounds page retrieval overall. |
+| DISCOVER_USER_AGENT | ProjectSeattle/0.4 (personal job discovery) | Printable ASCII request identifier. |
+
+Discovery checks profile cities, software and CS terms, and engineering titles. It keeps internships, early-career and other relevant roles without senior signals. It excludes senior titles, five or more years of experience and unrelated roles. These heuristics can miss matches or include a poor fit. Inspect requirements before applying. Only the rule scorer runs. Analysis and drafts remain on demand.
+
+Listings match by exact URL or case and punctuation normalized company, title and location. Separate requisitions with identical details can collapse. A repeat updates last_seen_at. Changed content from the same board URL refreshes ranking and clears cached analysis. Discovery preserves manual fields, tracking and saved drafts. New discovery and URL imports store up to 20,000 description characters.
+
+### Paste a link
+
+```sh
+curl -H 'Content-Type: application/json' "$base/internships/import" -d '{
+  "url":"https://example.org/jobs/123", "company":"Example Air", "location":"Seattle"
+}'
+```
+
+Supply any of title, company, location and description to override extraction. Use public links without credentials or private query parameters. A single HTTP(S) GET reads up to 1 MB of uncompressed HTML, using metadata and visible text without running scripts. Private destinations are rejected. Redirects, timeouts and extraction failures retain supplied fields with an extraction status. Missing title or company gets a placeholder. Paste the same imported URL again with missing details to fill them in.
+
+LinkedIn and Indeed are recommendation-only for account safety and to respect platform restrictions. Their .com hosts and subdomains skip lookup and fetching entirely. Open those links yourself. The original POST /internships still stores fields without fetching any page. Nothing applies or sends a message.
+
 ## Next stages
 
-Stage 2 analysis and drafting are implemented. Form pre-fill remains outside this build.
-- **Stage 3** · Build a dashboard for top matches, pipeline, reminders, countdown and move fund.
-- **Stage 4** · Add private hosting with login, then permitted daily discovery, URL extraction, deadline alerts and scheduled reminders. None of these services runs today.
+Dashboard, form pre-fill, private hosting with login, deadline alerts and scheduled reminders remain future work.

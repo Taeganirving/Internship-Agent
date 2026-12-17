@@ -6,7 +6,7 @@ from datetime import date
 class Profile:
     name: str = "Taegan"
     degree: str = "BS Computer Science, BYU-Idaho"
-    graduation: date = date(2028, 4, 1)
+    graduation: date = date(2027, 12, 1)
     experience: tuple = ("SQL Teaching Assistant", "AI Knowledge Systems Lead",
                          "Financial Assistant")
     skills: tuple = ("Python", "JavaScript", "SQL", "C#", "C++", "HTML", "CSS",
@@ -16,6 +16,7 @@ class Profile:
     targets: tuple = ("software", "aviation software", "Amazon software",
                       "computer science", "CS", "developer", "programmer",
                       "backend", "frontend", "SDE", "SWE", "full stack")
+    target_date: date = date(2028, 1, 1)
 
 
 PROFILE = Profile()

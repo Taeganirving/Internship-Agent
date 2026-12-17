@@ -8,7 +8,7 @@ from typing import Annotated, Literal, get_args
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Request
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, PositiveInt, field_validator
 
-from . import llm
+from . import discover, imports, llm
 from .database import get_connection, initialize_database
 from .profile import PROFILE
 from .scoring import RuleScorer, Scorer
@@ -23,7 +23,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Internship AI Agent",
     description="Local listing scoring and application tracking",
-    version="0.3.0",
+    version="0.4.0",
     lifespan=lifespan
 )
 
@@ -111,7 +111,7 @@ class Application(Update):
 
 
 LISTINGS = """SELECT id, company, title, location, url, description, match_score,
-              date_found, explanation, missing_skills FROM internships"""
+              date_found, explanation, missing_skills, source, discovered_at, last_seen_at FROM internships"""
 
 
 def listing(row):
@@ -217,8 +217,8 @@ def reminders(db: Database):
 def objective(db: Database):
     counts = dict.fromkeys(get_args(Stage), 0)
     counts.update(db.execute("SELECT status, COUNT(*) FROM applications GROUP BY status"))
-    return {"target_date": PROFILE.graduation, "days_remaining": max(
-        0, (PROFILE.graduation - now().date()).days), "counts_by_stage": counts,
+    return {"target_date": PROFILE.target_date, "days_remaining": max(
+        0, (PROFILE.target_date - now().date()).days), "counts_by_stage": counts,
         "total_applications": sum(counts.values()), "applications_sent": sum(counts.values()) - counts["saved"]}
 
 
@@ -283,6 +283,39 @@ async def draft(id: Id, item: DraftRequest, db: Database, selected: Selection):
           provider.name, provider.model)).fetchone()
     return (dict(row) | result.model_dump() | provenance(provider, reason)
             | llm.warnings_for(result, item.kind))
+
+
+class ImportRequest(Listing):
+    title: str = ""
+    company: str = ""
+
+
+@router.post("/internships/import")
+async def import_listing(item: ImportRequest, db: Database):
+    try:
+        job, source, status = await imports.prepare(item.model_dump(exclude_unset=True))
+    except imports.UnsafeURL as exc:
+        raise HTTPException(422, "Only public HTTP(S) destinations are allowed") from exc
+    except ValueError as exc:
+        raise HTTPException(503, "Invalid discovery settings") from exc
+    idx, created = discover.Listings(db).save(job, source, discover.stamp())
+    return dict(listing=detail(idx, db), extraction_status=status, source=source, duplicate=not created)
+
+
+@router.post("/discover")
+def discovery(db: Database):
+    try:
+        return discover.run(db, discover.configured())
+    except ValueError as exc:
+        raise HTTPException(503, "Invalid discovery settings") from exc
+
+
+@router.get("/discover/status")
+def discovery_status(db: Database):
+    row = db.execute("SELECT * FROM discovery_runs ORDER BY id DESC LIMIT 1").fetchone()
+    last = None if row is None else dict(started_at=row["started_at"], finished_at=row["finished_at"],
+                                         sources=json.loads(row["sources"]), totals=json.loads(row["totals"]))
+    return dict(last_run=last, configured_sources=len(discover.configured()))
 
 
 app.include_router(router)

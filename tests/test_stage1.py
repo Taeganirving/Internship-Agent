@@ -14,11 +14,21 @@ from backend.app.scoring import RuleScorer
 
 NOW = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
 JOB = dict(title="Software Engineering Intern", company="Amazon", location="Seattle",
-           description="Graduating 2028. Python SQL C++ Git MySQL Java Docker",
+           description="Graduating 2027. Python SQL C++ Git MySQL Java Docker",
            url="https://example.org/job")
 
 
 class Scoring(unittest.TestCase):
+    def test_graduation_cohort(self):
+        scorer = RuleScorer()
+
+        def points(description):
+            return scorer.score("Software Intern", "Firm", "Seattle", description).match_score
+
+        baseline = points("")
+        self.assertEqual(points("Class of 2027"), baseline + 10)
+        self.assertEqual(points("Class of 2028"), baseline - 10)
+
     def test_fit(self):
         score = RuleScorer().score
         args = {k: v for k, v in JOB.items() if k != "url"}
@@ -31,8 +41,8 @@ class Scoring(unittest.TestCase):
             self.assertIn(reason, match.explanation)
         for delta in [dict(location="Boston"), dict(title="Senior Software Engineer"),
                       dict(description=args["description"] + " 5+ years required"),
-                      dict(description=args["description"].replace("2028", "2026")),
-                      dict(description="Graduating 2028")]:
+                      dict(description=args["description"].replace("2027", "2026")),
+                      dict(description="Graduating 2027")]:
             self.assertLess(score(**(args | delta)).match_score, 100)
         self.assertEqual(score("Senior Manager", "Firm", "NY", "").match_score, 0)
 
@@ -87,7 +97,9 @@ class API(IsolatedDatabase):
         c = self.client()
         self.assertEqual(c.get("/").json(), {"message": "Internship AI Agent is running!", "version": "0.2.0"})
         self.assertEqual(c.get("/health").json(), {"status": "healthy", "database": "initialized"})
-        self.assertEqual(c.get("/objective").json()["days_remaining"], 471)
+        objective = c.get("/objective").json()
+        self.assertEqual(objective["target_date"], "2028-01-01")
+        self.assertEqual(objective["days_remaining"], 380)
         response = c.post("/internships", json=JOB)
         self.assertEqual(response.status_code, 201)
         self.assertEqual(c.get("/internships/1").json(), response.json())

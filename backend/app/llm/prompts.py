@@ -10,12 +10,13 @@ def profile_summary(profile=PROFILE):
         "degree": profile.degree,
         "graduation": profile.graduation.strftime("%B %Y"),
         "target": profile.locations[0],
+        "target_date": profile.target_date.strftime("%B %Y"),
     }
 
 
 def facts(summary):
     return [*summary["skills"], *summary["experience_titles"], summary["degree"],
-            summary["graduation"], summary["target"]]
+            summary["graduation"], summary["target"], summary["target_date"]]
 
 
 def prompt(listing, summary, schema, kind=None):
@@ -28,7 +29,8 @@ def prompt(listing, summary, schema, kind=None):
         )
     else:
         task = (
-            "Assess fit. Check April 2028 graduation and Seattle location, work "
+            "Assess fit for the software job goal. Check the profile’s graduation date, "
+            "target city and job target date against the listing. Check work "
             "authorization and deadline if stated. Flag uncertainty. Never assume eligibility."
         )
     return "\n".join([

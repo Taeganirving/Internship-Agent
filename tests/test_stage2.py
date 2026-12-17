@@ -96,7 +96,11 @@ class Providers(IsolatedDatabase):
         extra = dict(phone="private-phone", address="private-address", email="x@example.net",
                      resume="private-resume")
         summary = llm.profile_summary(SimpleNamespace(**vars(PROFILE), **extra))
-        self.assertEqual(set(summary), {"skills", "degree", "experience_titles", "graduation", "target"})
+        self.assertEqual(set(summary), {"skills", "degree", "experience_titles", "graduation",
+                                        "target", "target_date"})
+        self.assertEqual(summary["graduation"], "December 2027")
+        self.assertEqual(summary["target"], "Seattle")
+        self.assertEqual(summary["target_date"], "January 2028")
         self.assertEqual(json.loads(message.splitlines()[-1]),
                          {"profile": summary, "description": JOB["description"]})
         for value in [*extra.values(), PROFILE.name, JOB["url"], FAKE]:
