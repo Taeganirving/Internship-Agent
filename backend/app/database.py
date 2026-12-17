@@ -7,7 +7,8 @@ DB_PATH = Path(__file__).resolve().parent.parent / "internships.db"
 
 
 def get_connection():
-    connection = sqlite3.connect(DB_PATH)
+    # FastAPI may run dependency setup and teardown on different workers.
+    connection = sqlite3.connect(DB_PATH, check_same_thread=False)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
@@ -17,6 +18,7 @@ def initialize_database():
     connection = get_connection()
 
     try:
+        connection.execute("BEGIN IMMEDIATE")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS internships (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -42,6 +44,34 @@ def initialize_database():
             )
         """)
 
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS drafts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                internship_id INTEGER NOT NULL REFERENCES internships(id),
+                kind TEXT NOT NULL CHECK(kind IN ('resume_bullets','cover_letter')),
+                text TEXT NOT NULL,
+                source_facts TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        connection.execute("CREATE INDEX IF NOT EXISTS drafts_listing ON drafts(internship_id)")
+        additions = {
+            "internships": {"explanation": "TEXT", "missing_skills": "TEXT",
+                            "analysis": "TEXT", "analysis_provider": "TEXT",
+                            "analysis_model": "TEXT", "analyzed_at": "TIMESTAMP"},
+            "applications": {"updated_at": "TIMESTAMP"},
+        }
+        for table, fields in additions.items():
+            existing = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+            for field, kind in fields.items():
+                if field not in existing:
+                    connection.execute(f"ALTER TABLE {table} ADD COLUMN {field} {kind}")
+        connection.execute("""
+            UPDATE applications SET updated_at = COALESCE(date_applied, CURRENT_TIMESTAMP)
+            WHERE updated_at IS NULL
+        """)
         connection.commit()
         print("Database initialized successfully!")
 

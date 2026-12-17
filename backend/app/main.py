@@ -1,9 +1,17 @@
+import json
+import re
+import sqlite3
+from contextlib import asynccontextmanager, closing
+from datetime import date, datetime, timedelta, timezone
+from typing import Annotated, Literal, get_args
 
-from contextlib import asynccontextmanager
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Request
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, PositiveInt, field_validator
 
-from fastapi import FastAPI
-
-from .database import initialize_database
+from . import llm
+from .database import get_connection, initialize_database
+from .profile import PROFILE
+from .scoring import RuleScorer, Scorer
 
 
 @asynccontextmanager
@@ -14,8 +22,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Internship AI Agent",
-    description="AI-powered internship discovery and application management",
-    version="0.2.0",
+    description="Local listing scoring and application tracking",
+    version="0.3.0",
     lifespan=lifespan
 )
 
@@ -34,3 +42,247 @@ def health():
         "status": "healthy",
         "database": "initialized"
     }
+
+
+def local_only(request: Request):
+    peer = request.client.host if request.client else ""
+    host = request.headers.get("host", "").lower()
+    if peer == "testclient" and host == "testserver":
+        return  # Synthetic ASGI transport only
+    if peer not in {"127.0.0.1", "::1"} or not re.fullmatch(
+        r"(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?", host
+    ):
+        raise HTTPException(403, "Local access only")
+
+
+router = APIRouter(dependencies=[Depends(local_only)])
+scorer: Scorer = RuleScorer()
+Stage = Literal["saved", "applied", "interviewing", "offer", "rejected"]
+Id = Annotated[int, Path(gt=0, le=2**63 - 1)]
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def database():
+    with closing(get_connection()) as db, db:
+        yield db
+
+
+Database = Annotated[sqlite3.Connection, Depends(database, scope="function")]
+
+
+class Listing(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, str_min_length=1)
+    title: str
+    company: str
+    location: str = ""
+    description: str = ""
+    url: str
+
+    @field_validator("url")
+    @classmethod
+    def absolute_url(cls, value):
+        if not re.fullmatch(r"https?://[^/\s?#\\]+[^\s\\]*", value, re.I):
+            raise ValueError("Expected an absolute HTTP(S) URL")
+        HttpUrl(value)
+        return value
+
+
+class Update(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    stage: Stage | None = None
+    date_applied: date | None = None
+
+    @field_validator("date_applied", mode="before")
+    @classmethod
+    def calendar_date(cls, value):
+        if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            raise ValueError("Use YYYY-MM-DD")
+        if date.fromisoformat(value) > now().date():
+            raise ValueError("Cannot apply in the future")
+        return value
+
+
+class Application(Update):
+    internship_id: Annotated[PositiveInt, Field(strict=True, le=2**63 - 1)]
+    stage: Stage = "saved"
+
+
+LISTINGS = """SELECT id, company, title, location, url, description, match_score,
+              date_found, explanation, missing_skills FROM internships"""
+
+
+def listing(row):
+    if row is None:
+        raise HTTPException(404, "Listing not found")
+    return dict(row) | {"missing_skills": json.loads(row["missing_skills"] or "[]")}
+
+
+@router.get("/internships/{id}")
+def detail(id: Id, db: Database):
+    return listing(db.execute(LISTINGS + " WHERE id=?", (id,)).fetchone())
+
+
+@router.post("/internships", status_code=201)
+def add_listing(item: Listing, db: Database):
+    match = scorer.score(item.title, item.company, item.location, item.description)
+    try:
+        result = db.execute("""
+            INSERT INTO internships
+            (title, company, location, description, url, match_score, explanation, missing_skills)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (item.title, item.company, item.location, item.description, item.url,
+              match.match_score, match.explanation, json.dumps(match.missing_skills)))
+    except sqlite3.IntegrityError as error:
+        raise HTTPException(409, "URL already tracked") from error
+    return detail(result.lastrowid, db)
+
+
+@router.get("/internships")
+def listings(db: Database, sort: Literal["match_score", "newest"] = "match_score"):
+    order = "match_score DESC, id DESC" if sort == "match_score" else "id DESC"
+    return [listing(row) for row in db.execute(LISTINGS + f" ORDER BY {order}")]
+
+
+APPLICATIONS = "SELECT id, internship_id, status AS stage, date_applied, updated_at FROM applications"
+
+
+def application(db, id):
+    row = db.execute(APPLICATIONS + " WHERE id=?", (id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Application not found")
+    return dict(row)
+
+
+def activity(stage, applied, previous=None):
+    instant = now()
+    if stage == "saved":
+        if applied:
+            raise HTTPException(422, "Saved listings have no application date")
+        return None, instant.isoformat()
+    if applied:
+        stamp = datetime.combine(applied, datetime.min.time(), timezone.utc)
+        historical = previous is None or previous["stage"] == "saved"
+        if historical and applied < instant.date():
+            return applied.isoformat(), stamp.isoformat()
+    prior_date = previous and previous["date_applied"]
+    applied_date = applied.isoformat() if applied else prior_date or instant.date().isoformat()
+    return applied_date, instant.isoformat()
+
+
+@router.post("/applications", status_code=201)
+def track(item: Application, db: Database):
+    applied, updated = activity(item.stage, item.date_applied)
+    try:
+        result = db.execute("""
+            INSERT INTO applications (internship_id, status, date_applied, updated_at)
+            VALUES (?, ?, ?, ?)
+        """, (item.internship_id, item.stage, applied, updated))
+    except sqlite3.IntegrityError as error:
+        if error.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:
+            raise HTTPException(404, "Listing not found") from error
+        raise HTTPException(409, "Already tracking listing") from error
+    return application(db, result.lastrowid)
+
+
+@router.patch("/applications/{id}")
+def update(id: Id, item: Update, db: Database):
+    if not item.model_fields_set or ("stage" in item.model_fields_set and item.stage is None):
+        raise HTTPException(422, "Provide stage or date_applied")
+    db.execute("BEGIN IMMEDIATE")
+    previous = application(db, id)
+    stage = item.stage or previous["stage"]
+    applied, updated = activity(stage, item.date_applied, previous)
+    db.execute("UPDATE applications SET status=?, date_applied=?, updated_at=? WHERE id=?",
+               (stage, applied, updated, id))
+    return application(db, id)
+
+
+@router.get("/applications")
+def applications(db: Database):
+    return [dict(row) for row in db.execute(APPLICATIONS + " ORDER BY id DESC")]
+
+
+@router.get("/reminders")
+def reminders(db: Database):
+    cutoff = (now() - timedelta(days=7)).isoformat()
+    return [dict(row) for row in db.execute(
+        APPLICATIONS + " WHERE status='applied' AND julianday(updated_at)<=julianday(?) ORDER BY updated_at",
+        (cutoff,))]
+
+
+@router.get("/objective")
+def objective(db: Database):
+    counts = dict.fromkeys(get_args(Stage), 0)
+    counts.update(db.execute("SELECT status, COUNT(*) FROM applications GROUP BY status"))
+    return {"target_date": PROFILE.graduation, "days_remaining": max(
+        0, (PROFILE.graduation - now().date()).days), "counts_by_stage": counts,
+        "total_applications": sum(counts.values()), "applications_sent": sum(counts.values()) - counts["saved"]}
+
+
+
+class AnalyzeRequest(llm.Structured):
+    force: bool = False
+
+
+class DraftRequest(llm.Structured):
+    kind: llm.Kind
+
+
+def selection():
+    return llm.get_provider()
+
+
+Selection = Annotated[tuple, Depends(selection)]
+
+
+def provenance(provider, reason):
+    return {"provider": provider.name, "model": provider.model,
+            "fallback": reason not in (None, "below_threshold"), "reason": reason}
+
+
+@router.get("/llm/status")
+def llm_status(selected: Selection):
+    provider, reason = selected
+    return provenance(provider, reason) | {"configured": reason is None, "threshold": llm.threshold()}
+
+
+@router.post("/internships/{id}/analyze")
+async def analyze(id: Id, db: Database, selected: Selection, item: AnalyzeRequest | None = None):
+    job = detail(id, db)
+    if not (item and item.force):
+        cached = db.execute("""
+            SELECT analysis, analysis_provider, analysis_model, analyzed_at
+            FROM internships WHERE id=? AND analysis IS NOT NULL
+        """, (id,)).fetchone()
+        if cached:
+            return json.loads(cached["analysis"]) | {
+                "provider": cached["analysis_provider"], "model": cached["analysis_model"],
+                "analyzed_at": cached["analyzed_at"], "cached": True}
+
+    result, provider, reason = await llm.run(selected, job)
+    stamp = now().isoformat()
+    meta = provenance(provider, reason)
+    payload = result.model_dump() | {"fallback": meta["fallback"], "reason": reason}
+    db.execute("""
+        UPDATE internships SET analysis=?, analysis_provider=?, analysis_model=?, analyzed_at=?
+        WHERE id=?
+    """, (json.dumps(payload), provider.name, provider.model, stamp, id))
+    return payload | meta | {"cached": False, "analyzed_at": stamp}
+
+
+@router.post("/internships/{id}/draft", status_code=201)
+async def draft(id: Id, item: DraftRequest, db: Database, selected: Selection):
+    result, provider, reason = await llm.run(selected, detail(id, db), item.kind)
+    row = db.execute("""
+        INSERT INTO drafts (internship_id, kind, text, source_facts, provider, model)
+        VALUES (?, ?, ?, ?, ?, ?) RETURNING id, kind, created_at
+    """, (id, item.kind, result.text, json.dumps(result.source_facts),
+          provider.name, provider.model)).fetchone()
+    return (dict(row) | result.model_dump() | provenance(provider, reason)
+            | llm.warnings_for(result, item.kind))
+
+
+app.include_router(router)
