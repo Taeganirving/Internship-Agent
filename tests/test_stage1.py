@@ -1,3 +1,4 @@
+import os
 import asyncio
 import selectors
 import sqlite3
@@ -49,6 +50,7 @@ class Scoring(unittest.TestCase):
 
 class IsolatedDatabase(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, {"APP_ENV": "development"}, clear=True))
         folder = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "test.db"
@@ -95,7 +97,7 @@ class API(IsolatedDatabase):
 
     def test_boot_and_listings(self):
         c = self.client()
-        self.assertEqual(c.get("/").json(), {"message": "Internship AI Agent is running!", "version": "0.2.0"})
+        self.assertIn("Project Seattle", c.get("/").text)
         self.assertEqual(c.get("/health").json(), {"status": "healthy", "database": "initialized"})
         objective = c.get("/objective").json()
         self.assertEqual(objective["target_date"], "2028-01-01")

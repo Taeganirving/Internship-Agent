@@ -41,7 +41,7 @@ class Filters(unittest.TestCase):
 class Discovery(IsolatedDatabase):
     def setUp(self):
         super().setUp()
-        self.enterContext(patch.dict(os.environ, {}, clear=True))
+        self.enterContext(patch.dict(os.environ, {"APP_ENV": "development"}, clear=True))
         self.enterContext(patch.object(sources, "SOURCES", BOARDS))
         self.responses = [{"jobs": [GH]}, [LEVER], {"jobs": [ASHBY]}]
         self.requests = []

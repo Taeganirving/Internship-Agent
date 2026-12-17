@@ -1,6 +1,6 @@
 # SQLite storage
 
-From backend/app/database.py, all four tables have id INTEGER PRIMARY KEY AUTOINCREMENT. All other columns allow NULL unless marked required.
+From backend/app/database.py, the original four tables have id INTEGER PRIMARY KEY AUTOINCREMENT. All other columns allow NULL unless marked required.
 
 | Table | Columns |
 |---|---|
@@ -10,3 +10,5 @@ From backend/app/database.py, all four tables have id INTEGER PRIMARY KEY AUTOIN
 | discovery_runs | All required TEXT. started_at and finished_at (UTC), sources (JSON array), totals (JSON object) |
 
 One application per listing. No cascading deletion, stage checks or score bounds. SQLite enforces references on connections opened through get_connection(). Startup inspects PRAGMA table_info, adds missing explanation, missing_skills and updated_at columns plus analysis and provenance fields, and fills null activity from date_applied or current UTC. Legacy scores and status values remain untouched. The API maps status to stage and omits resume_path. Test schema changes on both empty and populated copies and repeat startup before release.
+
+Stage 4 also creates two tables transactionally on startup. move_fund has id INTEGER PRIMARY KEY constrained to 1 and saved_usd INTEGER NOT NULL constrained nonnegative. An absent row reads as zero. sessions has digest TEXT PRIMARY KEY NOT NULL (SHA-256 of the signed token) and expires INTEGER NOT NULL (Unix seconds). Login prunes expired rows and inserts a digest. Logout deletes the current digest. Restoring a backup may restore session records, so rotate the signing secret on recovery.

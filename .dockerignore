@@ -1,0 +1,13 @@
+**
+!requirements.txt
+!backend/
+!backend/app/
+!backend/app/**
+.git
+.venv
+tests
+**/__pycache__
+**/*.pyc
+**/*.db*
+**/.env*
+**/*.sqlite*

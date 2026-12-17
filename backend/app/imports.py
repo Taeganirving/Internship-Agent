@@ -77,7 +77,7 @@ async def prepare(fields):
     source, status = "manual_url", "failed"
     extracted = {}
     for site in ("linkedin", "indeed"):
-        if host == site + ".com" or host.endswith("." + site + ".com"):
+        if site in host.split(".")[:-1] or (site == "linkedin" and host in {"lnkd.in", "www.lnkd.in"}):
             source, status = "manual_" + site, "not_fetched_hands_off"
             break
     else:

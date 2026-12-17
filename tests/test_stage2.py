@@ -21,7 +21,7 @@ FAKE = "obviously-fake-test-only"
 class Providers(IsolatedDatabase):
     def setUp(self):
         super().setUp()
-        self.enterContext(patch.dict(os.environ, {"GEMINI_API_KEY": FAKE}, clear=True))
+        self.enterContext(patch.dict(os.environ, {"APP_ENV": "development", "GEMINI_API_KEY": FAKE}, clear=True))
         self.requests = []
         self.reply = json.dumps(FIT)
         transport = httpx.MockTransport(self.respond)

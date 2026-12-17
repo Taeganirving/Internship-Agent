@@ -1,14 +1,16 @@
+import os
 
 import sqlite3
 from pathlib import Path
 
-# Store the database inside the backend folder
 DB_PATH = Path(__file__).resolve().parent.parent / "internships.db"
 
 
 def get_connection():
     # FastAPI may run dependency setup and teardown on different workers.
-    connection = sqlite3.connect(DB_PATH, check_same_thread=False)
+    path = Path(os.getenv("DATABASE_PATH") or DB_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path, check_same_thread=False)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
@@ -62,6 +64,18 @@ def initialize_database():
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 started_at TEXT NOT NULL, finished_at TEXT NOT NULL,
                 sources TEXT NOT NULL, totals TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS move_fund (
+                id INTEGER PRIMARY KEY CHECK(id = 1),
+                saved_usd INTEGER NOT NULL CHECK(saved_usd >= 0)
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                digest TEXT PRIMARY KEY NOT NULL,
+                expires INTEGER NOT NULL
             )
         """)
         additions = {

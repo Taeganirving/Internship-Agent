@@ -1,6 +1,6 @@
 # Project Seattle · Internship Agent
 
-Taegan will graduate in December 2027 and aims to sign a Seattle software job offer by January 2028. This local FastAPI app ranks internships and entry-level full-time roles, including aviation software and Amazon openings. It keeps a short list, tracks applications and shows which ones need follow-up.
+Taegan will graduate in December 2027 and aims to sign a Seattle software job offer by January 2028. This single-user FastAPI app ranks internships and entry-level full-time roles, including aviation software and Amazon openings. It keeps a short list, tracks applications and shows which ones need follow-up.
 
 **Discover listings daily or enter them manually.** See [Stage 3](#stage-3--daily-discovery) to run a search. Enter the fields you have, inspect the reasons and skill gaps, then save a listing. After applying yourself, change its stage to `applied`. Check reminders when you return. Recording a stage only writes to SQLite.
 
@@ -8,7 +8,8 @@ Taegan will graduate in December 2027 and aims to sign a Seattle software job of
 
 - LinkedIn is hands-off. A recommendation can include a link. No login, scraping, automation or applying through LinkedIn.
 - Taegan reviews and clicks submit. Drafts stay in SQLite. Nothing sends applications or messages.
-- Keep this on a trusted, single-user computer. New data routes check the local peer and Host header. Any local process can access them. There is no login or database encryption. Never expose this server through a proxy, tunnel or public interface. Hosting requires Taegan-only login first.
+- Host only behind [private login and HTTPS](#private-deployment). SQLite is unencrypted. Protect the disk and backups.
+- **Development only** — without credentials, explicit `APP_ENV=development` allows local processes with a loopback peer and Host to read and change all data. Never expose this mode through a proxy, public interface or tunnel.
 
 ## Run locally
 
@@ -19,12 +20,14 @@ python3 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install -r requirements.txt
 python3 -m unittest discover -s tests -v
-python3 -m uvicorn backend.app.main:app --host 127.0.0.1 --no-proxy-headers
+APP_ENV=development python3 -m uvicorn backend.app.main:app --host 127.0.0.1 --no-proxy-headers
 ```
 
-Installation needs a package source or cache. With the supplied sandbox packages, skip installation and set `export PYTHONPATH="$HOME/.local/lib/python3.12/site-packages"` before tests or startup. Tests use temporary databases. The service uses private, Git-ignored `backend/internships.db`. No API key is needed. Open `http://127.0.0.1:8000/docs` for interactive requests (the docs UI may need external assets), or use curl offline.
+Installation needs a package source or cache. With the supplied sandbox packages, skip installation and set `export PYTHONPATH="$HOME/.local/lib/python3.12/site-packages"` before tests or startup. Tests use temporary databases. The service uses private, Git-ignored `backend/internships.db`. No API key is needed. Open `http://127.0.0.1:8000/` for the dashboard. Use Listings for ranking, analysis and saved drafts, Pipeline to record stages and dates, Reminders for follow-up and Discover for board runs, link imports or manual entry. The objective shows current counts and an editable move fund starting at zero. Offline use supports manual entry and rules. Discovery, public page extraction and hosted inference need connectivity.
 
 ## Try a listing
+
+These curl examples assume loopback development without credentials. For hosted requests see [private deployment](#private-deployment).
 
 ```sh
 base=http://127.0.0.1:8000
@@ -48,7 +51,10 @@ Use the returned listing and application IDs in place of each `1` on a populated
 
 | Method and path | Input and result |
 |---|---|
-| GET / · GET /health | Identity and startup status. Health does not query the database. |
+| GET / · GET /health | Private dashboard HTML and public startup status. Health does not query the database. |
+| GET /login · POST /login · POST /logout | Password form, session creation and sign-out. |
+| PUT /objective/fund | Save whole dollars with `{"saved_usd":0}`. Returns the objective. |
+| GET /internships/{id}/analysis · GET /internships/{id}/drafts | Cached analysis or null and draft history newest first. |
 | POST /internships | Required nonblank title, company and absolute HTTP(S) url. Optional location and description. Returns the scored listing. |
 | GET /internships | Array by descending match_score, newest ID first on ties. Use `?sort=newest` for descending ID only. |
 | GET /internships/{id} | One listing with score, explanation and missing_skills. |
@@ -147,8 +153,62 @@ curl -H 'Content-Type: application/json' "$base/internships/import" -d '{
 
 Supply any of title, company, location and description to override extraction. Use public links without credentials or private query parameters. A single HTTP(S) GET reads up to 1 MB of uncompressed HTML, using metadata and visible text without running scripts. Private destinations are rejected. Redirects, timeouts and extraction failures retain supplied fields with an extraction status. Missing title or company gets a placeholder. Paste the same imported URL again with missing details to fill them in.
 
-LinkedIn and Indeed are recommendation-only for account safety and to respect platform restrictions. Their .com hosts and subdomains skip lookup and fetching entirely. Open those links yourself. The original POST /internships still stores fields without fetching any page. Nothing applies or sends a message.
+LinkedIn and Indeed are recommendation-only for account safety and to respect platform restrictions. Their domain labels, including regional hosts, skip lookup and fetching entirely. Open those links yourself. The original POST /internships still stores fields without fetching any page. Nothing applies or sends a message.
+
+## Private deployment
+
+Host only with login configured and HTTPS enforced. The app serves its own assets. No deployment or schedule is installed. Use one Uvicorn worker and one instance with local persistent storage.
+
+| Variable | Deployment value or default |
+|---|---|
+| APP_ENV | Set `production`. Unset or invalid values behave like production. Only literal `development` allows the loopback exception. |
+| APP_PASSWORD_HASH | Required PBKDF2-SHA256 hash. Preserve literal dollar signs when configuring the host. |
+| APP_SESSION_SECRET | Required independent random signing secret. Rotate to invalidate all sessions. |
+| APP_COOKIE_SECURE | Defaults true outside development. Only `false` or `0` turns it off. Use that override solely for isolated local HTTP testing. |
+| APP_LOGIN_MAX_ATTEMPTS | 5 attempts per client IP before lockout. |
+| APP_LOGIN_LOCK_SECONDS | 300 seconds since the last counted attempt. Restart clears process-local limits. |
+| DATABASE_PATH | Use `/data/internships.db` on a persistent writable volume (Docker default). Outside Docker the default is `backend/internships.db`. Missing parent directories are created. |
+| PORT | Docker listens on 8000 by default. For direct Uvicorn pass `--port` explicitly. |
+| LLM_PROVIDER | Optional `rules`, `ollama` or `gemini` (default). |
+| GEMINI_API_KEY | Optional server-only secret. Missing key falls back to rules. |
+
+Generate credentials privately in an interactive Bash terminal. The first command prompts twice without echo and emits only the hash. Command substitution keeps both generated values off screen. Use the host's secret settings for runtime injection. Never save credentials in source, build arguments, images or logs.
+
+```sh
+APP_PASSWORD_HASH="$(python3 -m backend.app.auth hash-password)" &&
+APP_SESSION_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" &&
+export APP_PASSWORD_HASH APP_SESSION_SECRET APP_ENV=production
+```
+
+With a valid hash and signing secret in any mode, anonymous home requests redirect to /login and APIs return 401. A missing pair outside explicit development, incomplete credentials or malformed hash yields 503. Health stays public and doesn't verify login readiness. Swagger, ReDoc and the OpenAPI URL are disabled. A session lasts 14 days. Sign out to revoke it.
+
+For authenticated curl in Bash, use a private temporary cookie jar and send the custom header on every API write, including logout. Substitute the actual HTTPS origin. The password is passed through stdin.
+
+```sh
+base=https://your-private-host.example
+jar=$(mktemp)
+trap 'rm -f "$jar"' EXIT
+read -rs -p 'Password: ' password
+printf '%s' "$password" | curl -fsS -c "$jar" --data-urlencode password@- "$base/login"
+unset password
+curl -fsS -b "$jar" "$base/objective"
+curl -fsS -b "$jar" -c "$jar" -H 'X-Requested-With: fetch' -X POST "$base/logout"
+rm -f "$jar"
+trap - EXIT
+```
+
+### Host selection and operations
+
+Check current pricing and free-tier terms, including storage, sleep, backups and scheduled execution. For Fly.io evaluate machine and volume placement. For Render evaluate web service disk attachment. For Railway evaluate service volume persistence. A small VPS gives direct filesystem and cron control and leaves patching, TLS and backups to you. Confirm the chosen plan can mount the same disk for the app and job.
+
+- Build with `docker build -t project-seattle .` on a Docker host. Mount the volume at `/data`, writable by UID 10001. An ephemeral disk loses SQLite data on replacement. The image binds all interfaces. Keep the port private behind platform TLS or an HTTPS reverse proxy.
+- For daily discovery, use host cron, a platform scheduler or an in-instance scheduled command running `python -m backend.app.discover` with the **same mounted DATABASE_PATH** and discovery settings. Avoid overlapping runs. A separate job with its own filesystem cannot update the live database.
+- Stop web and scheduled writers for a file backup. Copy the database and matching journal/WAL/SHM files together to private encrypted storage. To restore, move the current set aside, replace the complete set with matching code and permissions, rotate the session secret, check SQLite integrity and inspect counts after login. See [recovery](docs/runbooks/restore.md).
+
+### Before exposing a host
+
+Use a strong unique password and fresh random signing secret. Rotate both after suspected exposure. Keep Gemini credentials server-side. Enforce HTTPS only and Secure cookies. Disable request body, cookie and secret logging at the proxy too. Docker ignores forwarded headers, so a proxy may share one lockout across clients. Rate-limit at the edge and trust forwarded addresses only from explicitly trusted proxies. Verify anonymous denial, authenticated reads, header-protected writes, logout and a backup restore before use.
 
 ## Next stages
 
-Dashboard, form pre-fill, private hosting with login, deadline alerts and scheduled reminders remain future work.
+Private hosting is ready for operator verification with authentication configured. Deployment, form pre-fill, deadline alerts and scheduled reminder delivery remain future work.

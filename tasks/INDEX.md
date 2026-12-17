@@ -7,3 +7,5 @@
 [T-003 — Daily listing discovery](T-003.md) — in review
 
 [T-004 — Graduation and Seattle job target](T-004.md) — in review
+
+[T-005 — Private dashboard and hosting readiness](T-005.md) — in review

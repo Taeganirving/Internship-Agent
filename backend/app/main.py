@@ -1,14 +1,21 @@
+import hashlib
 import json
+import os
 import re
 import sqlite3
+import time
 from contextlib import asynccontextmanager, closing
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path as FilePath
+from urllib.parse import parse_qs
 from typing import Annotated, Literal, get_args
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, PositiveInt, field_validator
 
-from . import discover, imports, llm
+from . import auth, discover, imports, llm
 from .database import get_connection, initialize_database
 from .profile import PROFILE
 from .scoring import RuleScorer, Scorer
@@ -20,42 +27,139 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(
-    title="Internship AI Agent",
-    description="Local listing scoring and application tracking",
-    version="0.4.0",
-    lifespan=lifespan
-)
+app = FastAPI(title="Project Seattle", version="0.5.0", lifespan=lifespan,
+              docs_url=None, redoc_url=None, openapi_url=None)
+ASSETS = FilePath(__file__).with_name("static")
+PUBLIC = {"/health", "/login", "/static/style.css", "/static/dashboard.js"}
+CLOSED = "Authentication not configured"
+
+
+def local_only(request):
+    peer = request.client.host if request.client else ""
+    host = request.headers.get("host", "").lower()
+    if peer == "testclient" and host == "testserver":
+        return True
+    return peer in {"127.0.0.1", "::1"} and re.fullmatch(
+        r"(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?", host
+    )
+
+
+def session_digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def active_session(token):
+    if not auth.verify_session(token):
+        return False
+    with closing(get_connection()) as db:
+        return db.execute("SELECT 1 FROM sessions WHERE digest=?", (session_digest(token),)).fetchone()
+
+
+def start_session():
+    token = auth.sign_session()
+    with closing(get_connection()) as db, db:
+        db.execute("DELETE FROM sessions WHERE expires <= ?", (int(time.time()),))
+        db.execute("INSERT INTO sessions VALUES(?, ?)", (session_digest(token), int(time.time()) + auth.TTL))
+    return token
+
+
+async def denial(request):
+    path = request.scope["path"]
+    if path in PUBLIC:
+        return None
+    mode = auth.mode()
+    if mode == "closed":
+        return JSONResponse({"detail": CLOSED}, 503)
+    if mode == "local":
+        if not local_only(request):
+            return JSONResponse({"detail": "Local access only"}, 403)
+    elif not await run_in_threadpool(active_session, request.cookies.get(auth.COOKIE, "")):
+        if path == "/":
+            return RedirectResponse("/login", 303)
+        return JSONResponse({"detail": "Login required"}, 401)
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        if (mode == "session" or request.headers.get("origin")) and request.headers.get("x-requested-with") != "fetch":
+            return JSONResponse({"detail": "Expected X-Requested-With: fetch"}, 403)
+
+
+@app.middleware("http")
+async def access(request: Request, call_next):
+    response = await denial(request) or await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    )
+    return response
 
 
 @app.get("/")
 def home():
-    return {
-        "message": "Internship AI Agent is running!",
-        "version": "0.2.0"
-    }
+    html = (ASSETS / "dashboard.html").read_text()
+    if auth.mode() == "local":
+        html = html.replace('<button id="logout">Sign out</button>', '<small>Local development</small>')
+    return HTMLResponse(html)
+
+
+@app.get("/static/{asset}")
+def asset(asset: Literal["dashboard.js", "style.css"]):
+    return FileResponse(ASSETS / asset)
 
 
 @app.get("/health")
 def health():
-    return {
-        "status": "healthy",
-        "database": "initialized"
-    }
+    return {"status": "healthy", "database": "initialized"}
 
 
-def local_only(request: Request):
-    peer = request.client.host if request.client else ""
-    host = request.headers.get("host", "").lower()
-    if peer == "testclient" and host == "testserver":
-        return  # Synthetic ASGI transport only
-    if peer not in {"127.0.0.1", "::1"} or not re.fullmatch(
-        r"(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?", host
-    ):
-        raise HTTPException(403, "Local access only")
+def login_page(message="", status=200):
+    content = (ASSETS / "login.html").read_text().replace("<!--status-->", message)
+    return HTMLResponse(content, status)
 
 
-router = APIRouter(dependencies=[Depends(local_only)])
+@app.get("/login")
+def login_form():
+    if auth.mode() == "local":
+        return RedirectResponse("/", 303)
+    return login_page(CLOSED if auth.mode() == "closed" else "")
+
+
+@app.post("/login")
+async def login(request: Request):
+    if auth.mode() != "session":
+        return login_page(CLOSED, 503)
+    if request.headers.get("sec-fetch-site") == "cross-site":
+        raise HTTPException(403, "Open the login page first")
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > 16384:
+            raise HTTPException(413, "Form too large")
+    try:
+        password = parse_qs(body.decode(), max_num_fields=4).get("password", [""])[0]
+    except ValueError:
+        password = ""
+    ip = request.client.host if request.client else "unknown"
+    status = await run_in_threadpool(auth.login, ip, password)
+    if status != 200:
+        return login_page("Try again later." if status == 429 else "Login failed. Try again.", status)
+    response = RedirectResponse("/", 303)
+    response.set_cookie(auth.COOKIE, await run_in_threadpool(start_session), max_age=auth.TTL,
+                        secure=auth.secure_cookie(), httponly=True, samesite="lax", path="/")
+    return response
+
+
+@app.post("/logout")
+def logout(request: Request):
+    token = request.cookies.get(auth.COOKIE, "")
+    with closing(get_connection()) as db, db:
+        db.execute("DELETE FROM sessions WHERE digest=?", (session_digest(token),))
+    response = Response(status_code=204)
+    response.delete_cookie(auth.COOKIE, secure=auth.secure_cookie(), httponly=True)
+    return response
+
+
+router = APIRouter()
 scorer: Scorer = RuleScorer()
 Stage = Literal["saved", "applied", "interviewing", "offer", "rejected"]
 Id = Annotated[int, Path(gt=0, le=2**63 - 1)]
@@ -217,10 +321,30 @@ def reminders(db: Database):
 def objective(db: Database):
     counts = dict.fromkeys(get_args(Stage), 0)
     counts.update(db.execute("SELECT status, COUNT(*) FROM applications GROUP BY status"))
-    return {"target_date": PROFILE.target_date, "days_remaining": max(
-        0, (PROFILE.target_date - now().date()).days), "counts_by_stage": counts,
-        "total_applications": sum(counts.values()), "applications_sent": sum(counts.values()) - counts["saved"]}
+    fund = db.execute("SELECT saved_usd FROM move_fund WHERE id=1").fetchone()
+    return {
+        "graduation": PROFILE.graduation,
+        "move_fund_saved_usd": fund[0] if fund else 0,
+        "move_fund_target_usd": 6000,
+        "target_date": PROFILE.target_date,
+        "days_remaining": max(0, (PROFILE.target_date - now().date()).days),
+        "counts_by_stage": counts,
+        "total_applications": sum(counts.values()),
+        "applications_sent": sum(counts.values()) - counts["saved"],
+    }
 
+
+
+class Fund(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    saved_usd: Annotated[int, Field(strict=True, ge=0, le=2**53 - 1)]
+
+
+@router.put("/objective/fund")
+def set_fund(item: Fund, db: Database):
+    db.execute("""INSERT INTO move_fund VALUES(1, ?)
+                  ON CONFLICT(id) DO UPDATE SET saved_usd=excluded.saved_usd""", (item.saved_usd,))
+    return objective(db)
 
 
 class AnalyzeRequest(llm.Structured):
@@ -249,18 +373,38 @@ def llm_status(selected: Selection):
     return provenance(provider, reason) | {"configured": reason is None, "threshold": llm.threshold()}
 
 
+@router.get("/internships/{id}/drafts")
+def drafts(id: Id, db: Database):
+    detail(id, db)
+    history = []
+    for row in db.execute("SELECT * FROM drafts WHERE internship_id=? ORDER BY id DESC", (id,)):
+        draft = llm.Draft(text=row["text"], source_facts=json.loads(row["source_facts"]))
+        history.append(dict(row) | draft.model_dump() | llm.warnings_for(draft, row["kind"]))
+    return history
+
+
+@router.get("/internships/{id}/analysis")
+def cached_analysis(id: Id, db: Database):
+    cached = db.execute("""
+        SELECT analysis, analysis_provider, analysis_model, analyzed_at
+        FROM internships WHERE id=? AND analysis IS NOT NULL
+    """, (id,)).fetchone()
+    if cached:
+        return json.loads(cached["analysis"]) | {
+            "provider": cached["analysis_provider"], "model": cached["analysis_model"],
+            "analyzed_at": cached["analyzed_at"], "cached": True}
+
+    detail(id, db)
+    return None
+
+
 @router.post("/internships/{id}/analyze")
 async def analyze(id: Id, db: Database, selected: Selection, item: AnalyzeRequest | None = None):
     job = detail(id, db)
     if not (item and item.force):
-        cached = db.execute("""
-            SELECT analysis, analysis_provider, analysis_model, analyzed_at
-            FROM internships WHERE id=? AND analysis IS NOT NULL
-        """, (id,)).fetchone()
+        cached = cached_analysis(id, db)
         if cached:
-            return json.loads(cached["analysis"]) | {
-                "provider": cached["analysis_provider"], "model": cached["analysis_model"],
-                "analyzed_at": cached["analyzed_at"], "cached": True}
+            return cached
 
     result, provider, reason = await llm.run(selected, job)
     stamp = now().isoformat()
