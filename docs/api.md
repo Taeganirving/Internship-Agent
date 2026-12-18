@@ -37,3 +37,13 @@ Listing objects add source (manual by default), discovered_at and last_seen_at (
 - POST /discover takes no body. Returns started_at, finished_at, sources and totals. Each source has company, provider, fetched, accepted, new, duplicate, rejected and error (null or a failure category). Totals sum the five counts and include errors, the number of failed boards. Check errors even on HTTP 200.
 - GET /discover/status returns configured_sources and last_run (the latest completed summary or null).
 - POST /internships/import requires url and accepts optional nonblank title, company, location and description. Returns listing, duplicate (boolean), source (manual_url, manual_linkedin or manual_indeed for this request) and extraction_status (extracted, failed or not_fetched_hands_off). On a duplicate the stored listing retains its provenance. Unsafe destinations yield 422. Invalid discovery settings can yield 503 for either POST.
+
+## Stage 5 Apply Assistant
+
+All paths use the existing dashboard access and write-header checks. Responses are private and no-store.
+
+- GET /vault returns answers, completed, total and resume (boolean). PUT /vault replaces the answers using the string fields in backend/app/vault.py Answers. Dates are ISO calendar dates, choices are Yes, No or empty and demographic text defaults to Prefer not to say. DELETE /vault clears answers and the PDF. Both return the updated summary.
+- PUT /vault/resume accepts a raw application/pdf body up to 5 MiB. MIME mismatch returns 415, excess size 413 and a missing PDF header or EOF marker 422. Returns the vault summary.
+- POST /internships/{id}/apply returns 201 with id, internship_id, title, company and filling status. Recommendation-only links return 403, concurrent sessions 409 and missing Playwright 503. Browser setup and navigation failures appear in session status.
+- GET /apply returns null or the latest in-memory session. Status is filling, ready_for_review, submitted_by_user, discarded, closed, timed_out or failed. Review includes entered (label/value objects), unanswered (strings) and captcha (boolean). Failures include a safe message.
+- GET /apply/{session_id}/screenshot returns PNG during review. Missing sessions or images return 404. POST /apply/{session_id}/mark records submission during review. POST /apply/{session_id}/discard stops filling or review. Both return updated session data. Invalid transitions return 409.

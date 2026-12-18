@@ -36,6 +36,7 @@
 <nav aria-label="Workspace">
 <a href="#listings">Listings</a><a href="#pipeline">Pipeline</a>
 <a href="#reminders">Reminders</a><a href="#discover">Add listing</a>
+<a href="#settings">Settings</a><a href="#review">Apply review</a>
 </nav>
 <section id="listings">
 <div class="row"><h2 id="listing-title" tabindex="-1">Listings</h2>
@@ -63,5 +64,20 @@
 <div class="row"><button class="primary" value="import">Import URL</button><button value="manual">Add manually</button></div>
 <p role="status"></p>
 </form></section>
-<footer>You review and submit every application yourself. Nothing is sent to employers.</footer>
+<section id="settings" hidden>
+<h2>Answer vault</h2>
+<p>Saved on the dashboard PC. No answers go to an AI model. Apply shares matching answers and files with the listing site, which may save them immediately.</p>
+<form id="vault" class="panel" autocomplete="off">
+<p id="complete" role="status"></p>
+<div id="answers"></div>
+<div class="row"><button class="primary" disabled>Save answers</button>
+<button type="button" id="clear">Delete answers and resume</button></div>
+<p role="status" id="vaultMessage"></p></form>
+<form class="panel" id="resume">
+<label>Resume PDF, up to 5 MiB<input required type="file" accept=".pdf,application/pdf"></label>
+<p id="resumeState"></p><button>Upload resume</button><p role="status"></p></form>
+</section>
+<section id="review" hidden><h2>Apply review</h2>
+<div id="session" class="panel">No active session.</div><p id="applyMessage" role="status"></p></section>
+<footer>You review and submit every application yourself.</footer>
 </main></body></html>

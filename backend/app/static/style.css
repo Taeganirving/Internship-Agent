@@ -62,3 +62,6 @@ nav{font-size:.88rem;justify-content:space-between;gap:4px}
 header{margin-bottom:14px}
 }
 fieldset{margin:0;padding:0;border:none}
+#answers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:16px;margin-bottom:22px}
+#session img{display:block;width:100%;height:auto}
+#session pre{white-space:pre-wrap;overflow-wrap:anywhere}

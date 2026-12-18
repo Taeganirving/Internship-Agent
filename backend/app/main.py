@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, PositiveInt, field_validator
 
-from . import auth, discover, imports, llm
+from . import assistant, auth, discover, imports, llm, vault
 from .database import get_connection, initialize_database
 from .profile import PROFILE
 from .scoring import RuleScorer, Scorer
@@ -24,7 +24,12 @@ from .scoring import RuleScorer, Scorer
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     initialize_database()
-    yield
+    app.state.assistant = None
+    try:
+        yield
+    finally:
+        if app.state.assistant:
+            await app.state.assistant.close()
 
 
 app = FastAPI(title="Project Seattle", version="0.5.0", lifespan=lifespan,
@@ -460,6 +465,77 @@ def discovery_status(db: Database):
     last = None if row is None else dict(started_at=row["started_at"], finished_at=row["finished_at"],
                                          sources=json.loads(row["sources"]), totals=json.loads(row["totals"]))
     return dict(last_run=last, configured_sources=len(discover.configured()))
+
+
+@router.get("/vault")
+def get_vault(db: Database):
+    return vault.summary(db)
+
+
+@router.put("/vault")
+def save_vault(item: vault.Answers, db: Database):
+    db.execute("INSERT OR REPLACE INTO answer_vault VALUES(1, ?)", (item.model_dump_json(),))
+    return vault.summary(db)
+
+
+@router.delete("/vault")
+def clear_vault(db: Database):
+    db.execute("DELETE FROM answer_vault")
+    vault.resume_path(db).unlink(missing_ok=True)
+    return vault.summary(db)
+
+
+@router.put("/vault/resume")
+async def upload_resume(request: Request, db: Database):
+    await vault.upload(request, db)
+    return vault.summary(db)
+
+
+@router.post("/internships/{id}/apply", status_code=201)
+async def begin_apply(id: Id, db: Database):
+    job = detail(id, db)
+    if job["source"] in {"manual_linkedin", "manual_indeed"}:
+        raise HTTPException(403, "LinkedIn and Indeed are recommendation-only")
+    letter = db.execute("""SELECT text FROM drafts WHERE internship_id=? AND kind='cover_letter'
+                          ORDER BY id DESC LIMIT 1""", (id,)).fetchone()
+    resume = vault.resume_path(db)
+    return assistant.start(app, job, vault.read(db),
+                           resume.read_bytes() if resume.is_file() and not resume.is_symlink() else None,
+                           letter[0] if letter else "")
+
+
+@router.get("/apply")
+async def current_apply():
+    session = app.state.assistant
+    return session.info if session else None
+
+
+def get_apply(session_id):
+    session = app.state.assistant
+    if not session or session.info["id"] != session_id:
+        raise HTTPException(404, "Session not found")
+    return session
+
+
+@router.get("/apply/{session_id}/screenshot")
+async def screenshot(session_id: str):
+    picture = get_apply(session_id).picture
+    if not picture:
+        raise HTTPException(404, "Screenshot unavailable")
+    return Response(picture, media_type="image/png")
+
+
+@router.post("/apply/{session_id}/{action}")
+async def finish_apply(session_id: str, action: Literal["mark", "discard"]):
+    session = get_apply(session_id)
+    status = session.info["status"]
+    if status != "ready_for_review" and not (action == "discard" and status == "filling"):
+        raise HTTPException(409, "Session is not active")
+    if status == "filling":
+        session.task.cancel()
+    session.finish("submitted_by_user" if action == "mark" else "discarded")
+    await session.close()
+    return session.info
 
 
 app.include_router(router)

@@ -7,7 +7,7 @@ Taegan will graduate in December 2027 and aims to sign a Seattle software job of
 ## Boundaries
 
 - LinkedIn is hands-off. A recommendation can include a link. No login, scraping, automation or applying through LinkedIn.
-- Taegan reviews and clicks submit. Drafts stay in SQLite. Nothing sends applications or messages.
+- Taegan reviews and clicks submit. Drafts are stored in SQLite. Apply can fill the latest cover letter on a trusted site.
 - Host only behind [private login and HTTPS](#private-deployment). SQLite is unencrypted. Protect the disk and backups.
 - **Development only** — without credentials, explicit `APP_ENV=development` allows local processes with a loopback peer and Host to read and change all data. Never expose this mode through a proxy, public interface or tunnel.
 
@@ -107,7 +107,7 @@ curl -H 'Content-Type: application/json' "$base/internships/1/draft" -d '{"kind"
 
 Adding or reading listings costs no model calls. Analysis below `LLM_ANALYZE_THRESHOLD` (default 50 out of 100) returns rules with `below_threshold`. Each listing caches its last analysis, including skips and failures. Send `{"force":true}` to retry after a configuration change or outage. Force still respects the threshold. This limits free-tier usage to requested, qualifying analyses and individual draft requests. Each draft request stores a new version.
 
-Check the text against `source_facts` before using it. The app rejects citations outside the verified profile and flags unfamiliar skills in its vocabulary. Cover letters also flag em dashes and colons. Warnings leave the original visible for editing. These checks cannot prove every claim or detect every invention. Taegan reviews, edits and submits personally. No draft is sent.
+Check the text against `source_facts` before using it. The app rejects citations outside the verified profile and flags unfamiliar skills in its vocabulary. Cover letters also flag em dashes and colons. Warnings leave the original visible for editing. These checks cannot prove every claim or detect every invention. Taegan reviews, edits and submits personally. Drafting alone never contacts the employer.
 
 ## Stage 3 · Daily discovery
 
@@ -209,6 +209,31 @@ Check current pricing and free-tier terms, including storage, sleep, backups and
 
 Use a strong unique password and fresh random signing secret. Rotate both after suspected exposure. Keep Gemini credentials server-side. Enforce HTTPS only and Secure cookies. Disable request body, cookie and secret logging at the proxy too. Docker ignores forwarded headers, so a proxy may share one lockout across clients. Rate-limit at the edge and trust forwarded addresses only from explicitly trusted proxies. Verify anonymous denial, authenticated reads, header-protected writes, logout and a backup restore before use.
 
+## Stage 5 Apply Assistant
+
+**Only Taegan submits.** Apply opens a visible Chromium window on the computer running FastAPI. The filler has no click, keyboard or submit action. It skips buttons and blocks native form submission during filling. Mark applied only updates the tracker. LinkedIn and Indeed remain recommendation-only.
+
+### Set up the PC
+
+1. Stop the server and back up the database. Use the existing Python 3.12 environment in the repository root on the signed-in desktop. Keep the same local `DATABASE_PATH` outside version control. Use one Uvicorn worker. A remote server or headless Docker container cannot open a window on your PC.
+2. Activate the environment with `. .venv/bin/activate` in Bash or `.\.venv\Scripts\Activate.ps1` in Windows PowerShell. Run the following once, repeating the Chromium install after Playwright upgrades.
+
+   ```sh
+   python -m pip install -r requirements.txt
+   playwright install chromium
+   ```
+
+3. Keep the existing dashboard password hash and session secret or generate them using [private deployment](#private-deployment). For local HTTP only, set `APP_ENV=development` with both credentials configured and Secure cookies off. Start from the desktop with `python -m uvicorn backend.app.main:app --host 127.0.0.1 --no-proxy-headers --workers 1`. Open `http://127.0.0.1:8000/` and sign in. For remote dashboard access use the authenticated HTTPS setup above. Playwright is optional for everything except Apply.
+4. In Settings, enter contact details, profile URLs, education, graduation date, work authorization, sponsorship, relocation and earliest start date. Edit the four free-text demographic answers or keep "Prefer not to say". Select Save answers. The count includes those defaults. Choose a PDF up to 5 MiB and select Upload resume. Upload again to replace it.
+
+### Review and submit
+
+Check the listing address and latest cover letter first. Choose Apply and confirm the destination. **The site can collect answers and files as soon as they are filled, before submission.** Use only trusted application links. Lever and Ashby posting URLs open their application paths. Other links should point directly to the form. Cross-origin redirects, embedded forms, custom widgets and changing site layouts can prevent filling.
+
+Open Apply review to inspect the screenshot, unmasked entries and unanswered questions. A CAPTCHA stops filling. Complete remaining fields and check everything in Chromium on the PC or via Remote Desktop. Press Submit yourself. A new confirmation message or thank-you path can mark the listing applied automatically with today's UTC date. Detection is heuristic. If missed, choose Mark applied after submitting. If the browser already closed, update Pipeline manually. Discard session closes Chromium without changing tracking. The window also closes on confirmation, manual marking, server shutdown or after 30 minutes of review. Only one session runs at a time.
+
+The vault is private, unencrypted SQLite data on the dashboard PC. Its contents are excluded from model inputs and application logs. The resume is stored beside the database as `<database filename>.resume.pdf`. The server keeps the review screenshot and field list in memory until the session ends. Protect the PC and backups, keep request-body logging and Playwright debugging off, and never commit the data directory. Delete answers and resume clears the saved vault and PDF. Discard an open session separately. Deleting local data cannot recall information already shared with a site.
+
 ## Next stages
 
-Private hosting is ready for operator verification with authentication configured. Deployment, form pre-fill, deadline alerts and scheduled reminder delivery remain future work.
+Private hosting is ready for operator verification with authentication configured. Deployment, deadline alerts and scheduled reminder delivery remain future work.

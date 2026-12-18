@@ -17,3 +17,7 @@ app/llm/prompts.py selects public description and allowlisted summary fields. A 
 ## Discovery
 
 The CLI and protected router share discover.run. Only verified tokens reach fixed ATS endpoints. Listing links in board JSON are data. Explicit paste requests use imports.py to check the hostname before DNS, validate all resolved addresses and pin the connection to a public IP with the original Host and TLS name. Proxies and redirects are disabled. See [import behavior](../README.md#paste-a-link). Board transactions serialize duplicate checks and writes. A process interruption can leave committed listings without a completed run record.
+
+## Apply Assistant
+
+The single FastAPI worker owns an asynchronous Playwright session on the PC desktop. The vault is separate from listing and model queries. Apply reads one snapshot and the latest cover letter. The browser checks destinations, rejects hands-off hosts, checks public address resolution and requires the initial form to stay on the requested origin. Browser traffic is not DNS-pinned like the import client. Use trusted links only. A site can process input events and file uploads before submission. The native submission listener covers the filling interval. During review a bounded watcher checks for a new confirmation every two seconds. See [session routes](api.md#stage-5-apply-assistant).

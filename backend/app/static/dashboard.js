@@ -15,8 +15,8 @@ function node(tag, text = '', cls = '') {
 
 async function api(path, method = 'GET', body) {
   const response = await fetch(path, {
-    method, headers:{'X-Requested-With':'fetch','Content-Type':'application/json'},
-    body:JSON.stringify(body)
+    method, headers:{'X-Requested-With':'fetch','Content-Type':body instanceof File ? 'application/pdf' : 'application/json'},
+    body:body instanceof File ? body : JSON.stringify(body)
   });
   if (response.status === 401) location.assign('/login');
   if (response.status === 204) return;
@@ -161,6 +161,19 @@ function listing(job) {
     await api('/applications','POST',{internship_id:job.id});
     await refresh();
   },'primary');
+  let host = '';
+  try { host = new URL(job.url).hostname.replace(/\.$/, ''); } catch { /* Legacy URL. */ }
+  if (/(^|[.])(linkedin|indeed)[.]|(^|[.])(lnkd[.]in|indeedjobs[.]com)$/.test(host) ||
+      /^manual_(linkedin|indeed)$/.test(job.source)) {
+    const blocked = node('button','Apply');
+    blocked.disabled = true;
+    actions.append(blocked,node('small','LinkedIn and Indeed are recommendation-only.'));
+  } else action('Apply',async () => {
+    if (!confirm('Fill this site with saved answers, resume and latest cover letter? The site may save them immediately. Check the address first.\n' + job.url)) return;
+    showSession(await api(path + '/apply','POST'));
+    location.hash = 'review';
+    $('review').scrollIntoView();
+  });
   action('Analyze',async () => analysis(await api(path + '/analyze','POST')));
   action('Cover letter',async () => draft(await api(path + '/draft','POST',{kind:'cover_letter'})));
   action('Resume bullets',async () => draft(await api(path + '/draft','POST',{kind:'resume_bullets'})));
@@ -312,3 +325,98 @@ run($('model'),async () => {
 });
 lastRun();
 refresh();
+
+function vaultState(data, reset = true) {
+  $('complete').textContent = data.completed + ' of ' + data.total + ' answers saved, including defaults.';
+  $('resumeState').textContent = data.resume ? 'Resume uploaded. Upload again to replace it.' : 'No resume uploaded.';
+  if (!reset) return;
+  const titles = {linkedin_url:'LinkedIn URL',github_url:'GitHub URL',portfolio_url:'Portfolio URL',
+    race_ethnicity:'Race or ethnicity',school:'School',gender:'Gender'};
+  $('answers').replaceChildren();
+  for (const [key,value] of Object.entries(data.answers)) {
+    const choice = ['work_authorization','sponsorship_needed','willing_to_relocate'].includes(key);
+    const label = node('label',titles[key] || pretty(key));
+    const input = node(choice ? 'select' : 'input');
+    if (choice) input.append(new Option('Choose',''),new Option('Yes'),new Option('No'));
+    else {
+      input.type = key.endsWith('_date') ? 'date' : key.endsWith('_url') ? 'url' :
+        key === 'email' ? 'email' : key === 'phone' ? 'tel' : 'text';
+      input.maxLength = 500;
+    }
+    input.name = key;
+    input.value = value;
+    label.append(input);
+    $('answers').append(label);
+  }
+  $('vault').querySelector('button').disabled = false;
+}
+run($('vaultMessage'),async () => vaultState(await api('/vault')));
+$('vault').onsubmit = event => {
+  event.preventDefault();
+  const answers = Object.fromEntries(new FormData(event.target));
+  run($('vaultMessage'),async () => {
+    vaultState(await api('/vault','PUT',answers));
+    return 'Answers saved.';
+  },event.submitter);
+};
+$('clear').onclick = () => {
+  if (confirm('Delete saved answers and resume from the PC?')) run($('vaultMessage'),async () => {
+    vaultState(await api('/vault','DELETE'));
+    $('resume').reset();
+    return 'Vault cleared.';
+  },$('clear'));
+};
+$('resume').onsubmit = event => {
+  event.preventDefault();
+  const form = event.target;
+  run(form.querySelector('[role=status]'),async () => {
+    vaultState(await api('/vault/resume','PUT',form.querySelector('input').files[0]),false);
+    form.reset();
+    return 'Resume saved.';
+  },event.submitter);
+};
+
+let shown = '', timer;
+function showSession(data) {
+  clearTimeout(timer);
+  if (!data) return;
+  const active = ['filling','ready_for_review'].includes(data.status);
+  if (active) timer = setTimeout(checkSession,2500);
+  if (shown === data.id + data.status) return;
+  shown = data.id + data.status;
+  const box = $('session');
+  box.replaceChildren(node('h3',data.company + ' - ' + data.title),node('b',pretty(data.status)));
+  if (data.message) box.append(node('p',data.message));
+  if (data.status === 'submitted_by_user') refresh();
+  if (!active) return;
+  const controls = node('div','','row');
+  function control(label, action) {
+    const button = node('button',label);
+    button.onclick = () => run($('applyMessage'),async () => {
+      showSession(await api('/apply/' + data.id + '/' + action,'POST'));
+    },button);
+    controls.append(button);
+  }
+  if (data.status === 'ready_for_review') {
+    if (data.captcha) box.append(node('p','CAPTCHA detected. Filling stopped. Complete the form manually.','error'));
+    box.append(node('p','Review the open browser on the PC or via Remote Desktop. Check every answer and press Submit yourself. Mark applied only after submitting. Both controls close Chromium, as does the 30 minute timeout.'));
+    control('Mark applied','mark');
+  }
+  control('Discard session','discard');
+  box.append(controls);
+  if (data.status !== 'ready_for_review') return;
+  box.append(node('h3','Unanswered'),node('pre',data.unanswered.join('\n') || 'None detected. Check for other questions.'));
+  box.append(node('h3','Entered'),node('pre',data.entered.map(f => f.label + ': ' + f.value).join('\n') || 'No recognized fields.'));
+  const image = node('img');
+  image.alt = 'Application at the end of automatic filling';
+  image.src = '/apply/' + data.id + '/screenshot';
+  box.append(image);
+}
+async function checkSession() {
+  try { showSession(await api('/apply')); }
+  catch {
+    $('applyMessage').textContent = 'Could not check the browser. Retrying.';
+    timer = setTimeout(checkSession,5000);
+  }
+}
+checkSession();

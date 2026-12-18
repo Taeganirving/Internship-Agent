@@ -78,6 +78,9 @@ def initialize_database():
                 expires INTEGER NOT NULL
             )
         """)
+        connection.execute("""CREATE TABLE IF NOT EXISTS answer_vault (
+            id INTEGER PRIMARY KEY CHECK(id=1), answers TEXT NOT NULL
+        )""")
         additions = {
             "internships": {"source": "TEXT NOT NULL DEFAULT 'manual'",
                             "discovered_at": "TEXT", "last_seen_at": "TEXT",
