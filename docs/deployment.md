@@ -1,7 +1,25 @@
-# Local and private operation
+# Private PC runbook
 
-Use [local startup](onboarding.md) for development. See the [deployment environment table, credential generator, curl session and checklist](../README.md#private-deployment) before hosting. No deployment is configured here.
+Personal use on Taegan's devices only. Sharing with anyone else requires a separate security and privacy review and approval. Keep the service offline until these checks pass. Use [local startup](onboarding.md) for isolated development. Never proxy development mode.
 
-The root Dockerfile installs pinned requirements on Python 3.12 slim, copies backend/app, runs as UID 10001 and serves one Uvicorn process on 0.0.0.0 at PORT (8000 by default). Health checks use /health. Access logs and forwarded headers are disabled. Terminate TLS upstream, restrict the backend port, preserve Host and apply edge throttling. Verify a missing session gets 401 on /objective even if health succeeds. Never expose development mode.
+## Prepare the PC
 
-Mount a writable persistent directory at /data for DATABASE_PATH=/data/internships.db. Keep one instance. Run daily discovery with the same volume and environment, for example through cron in the app directory with the installed interpreter running `python -m backend.app.discover`. A separate ephemeral job has a separate database. Monitor errors in the summary. Stop both writers for [backup and recovery](runbooks/restore.md).
+1. Use one signed-in desktop process with a persistent local DATABASE_PATH. Protect the database, resume, audit output and backups with private permissions and disk encryption. Stop both scheduled and web writers for [backup and recovery](runbooks/restore.md).
+2. Follow the [credential setup](../README.md#keeping-it-private). Use a unique password manager password of at least 20 random characters. Set APP_ENV=production, APP_COOKIE_SECURE=true and APP_TRUSTED_HOSTS to the exact Serve DNS name, for example `desktop.example.ts.net`. Omit scheme, port and path. Leave forwarded trust environment overrides unset.
+3. Start from the project root on the PC.
+
+   ```sh
+   python -m uvicorn backend.app.main:app --workers 1 --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-access-log
+   ```
+
+4. Verify the listening address with `Get-NetTCPConnection -State Listen -LocalPort 8000` on Windows. Only 127.0.0.1 should appear. Never bind to LAN, public or tailnet interfaces. Do not publish the Dockerfile's all-interface listener. No router port-forward, firewall ingress exception or public tunnel.
+5. Restrict tailnet ACLs or grants to Taegan's approved devices reaching just the dashboard PC on TCP 443. Remove broader matching grants. Configure **Tailscale Serve only** for HTTPS to `http://127.0.0.1:8000`. Never enable Funnel. Verify Serve preserves Host and supplies the HTTPS scheme. Uvicorn accepts proxy headers only from loopback. Keep the PC free of untrusted local users and proxies.
+
+## Verify before use and after changes
+
+- Inspect `tailscale serve status` and `tailscale funnel status`. Confirm the intended tailnet-only mapping and no public exposure. From an approved device check the certificate and HTTPS origin, HSTS, anonymous 401 on /objective, login, protected writes and sign-out everywhere across two sessions.
+- With Tailscale disconnected on a second device, try the Serve URL over cellular and the PC LAN IP on ports 8000 and 443 over Wi-Fi. Repeat from a tailnet device outside the ACL. Even /health must be unreachable. A login page or 401 indicates exposure. Stop Serve and the app and correct the network policy before continuing.
+- The app rejects detectable non-loopback production sockets, unsafe UVICORN_HOST, FORWARDED_ALLOW_IPS or UVICORN_FORWARDED_ALLOW_IPS, insecure production cookies and invalid host lists with 503. It cannot attest CLI flags, firewall rules, Funnel state, forwarding or ACLs. Verify those separately.
+- Keep access, request-body, cookie and debug logging disabled. Restrict and rotate local stderr capture. Audit lines include UTC time, fixed event names, status, known provider names and Apply hostname and selected category names. Keep them private.
+- To rotate, stop the service, regenerate APP_SESSION_SECRET independently, replace its protected runtime value and restart. After suspected exposure also replace APP_PASSWORD_HASH and any exposed provider keys. Rotate after restoring a backup. Verify an old cookie fails and a fresh login works. Sign out everywhere clears sessions immediately without changing credentials.
+- Optional scheduled discovery uses the same environment, local disk and database. Leave the adjacent .discovery.lock file in place. The OS releases the lock when its owner closes or exits.

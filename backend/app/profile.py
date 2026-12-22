@@ -17,6 +17,7 @@ class Profile:
                       "computer science", "CS", "developer", "programmer",
                       "backend", "frontend", "SDE", "SWE", "full stack")
     target_date: date = date(2028, 1, 1)
+    move_fund_target_usd: int = 10000
 
 
 PROFILE = Profile()

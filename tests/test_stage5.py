@@ -1,6 +1,7 @@
 import ast
 import asyncio
 import inspect
+import json
 import os
 import shutil
 import subprocess
@@ -181,10 +182,12 @@ class Apply(IsolatedDatabase):
     def test_vault_and_pdf(self):
         c = self.client()
         initial = c.get("/vault").json()
-        self.assertEqual(initial["answers"]["gender"], "Prefer not to say")
+        self.assertIs(initial["answers"]["gender"], True)
+        self.assertEqual(c.post("/vault/reveal/gender").json()["value"], "Prefer not to say")
         for name in ("A", "B"):
             self.assertEqual(c.put("/vault", json={"first_name": name}).status_code, 200)
-            self.assertEqual(c.get("/vault").json()["answers"]["first_name"], name)
+            self.assertIs(c.get("/vault").json()["answers"]["first_name"], True)
+            self.assertEqual(c.post("/vault/reveal/first_name").json()["value"], name)
         self.assertEqual(c.put("/vault", json={"sponsorship_needed": "Maybe"}).status_code, 422)
         path = "/vault/resume"
         self.assertEqual(c.put(path, content=PDF).status_code, 415)
@@ -203,12 +206,17 @@ class Apply(IsolatedDatabase):
             self.assertEqual(c.post(f"/internships/{job['id']}/apply").status_code, 403)
         job = c.post("/internships", json=JOB).json()
         with patch.dict(sys.modules, {"playwright.async_api": None}):
-            response = c.post(f"/internships/{job['id']}/apply")
+            path = f"/internships/{job['id']}/apply"
+            challenge = c.post(path + "/preview", json={}).json()["challenge"]
+            response = c.post(path, json={"trust_this_domain": challenge})
         self.assertEqual(response.status_code, 503)
         self.assertIn("playwright install chromium", response.text)
 
     def launch(self):
         c = self.client()
+        if auth.mode() == "session":
+            c.post("/login", data={"password": "test password"})
+            c.headers.update({"X-Requested-With": "fetch"})
         c.post("/internships", json=JOB)
         c.post("/applications", json={"internship_id": 1})
         c.put("/vault", json={"first_name": "Test"})
@@ -216,6 +224,7 @@ class Apply(IsolatedDatabase):
             for kind, text in [("cover_letter", "old"), ("cover_letter", "latest"), ("resume_bullets", "other")]:
                 db.execute("""INSERT INTO drafts(internship_id,kind,text,source_facts,provider,model)
                               VALUES(1,?,?,'[]','rules','rules')""", (kind, text))
+        latest = c.post("/internships/1/draft", json={"kind": "cover_letter"}).json()
         page = Page(GREENHOUSE)
         page.set_default_timeout = MagicMock()
         page.goto = AsyncMock(return_value=MagicMock(ok=True))
@@ -226,12 +235,18 @@ class Apply(IsolatedDatabase):
         driver.chromium.launch = AsyncMock(return_value=browser)
         browser.new_context.return_value.new_page.return_value = page
         self.enterContext(patch.dict(sys.modules, {"playwright.async_api": module}))
-        response = c.post("/internships/1/apply")
+        options = dict(categories=["contact", "cover_letter"], reviewed_draft_id=latest["id"])
+        options["trust_this_domain"] = c.post("/internships/1/apply/preview", json=options).json()["challenge"]
+        response = c.post("/internships/1/apply", json=options)
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["status"], "filling")
         data = self.wait(c, "ready_for_review")
-        self.assertEqual(data["entered"][0]["value"], "Test")
-        self.assertEqual(data["entered"][-1]["value"], "latest")
+        self.assertNotIn("Test", str(data))
+        self.assertNotIn(latest["text"], str(data))
+        self.assertTrue(all("value" not in entry for entry in data["entered"]))
+        path = "/apply/" + data["id"]
+        self.assertEqual(c.post(path + "/reveal/0").json(), {"value": "Test", "expires_in": 30})
+        self.assertEqual(c.post(path + "/reveal/1").json()["value"], latest["text"])
         driver.chromium.launch.assert_awaited_once_with(headless=False, timeout=20000)
         return c, page, browser, "/apply/" + data["id"]
 
@@ -244,20 +259,97 @@ class Apply(IsolatedDatabase):
             time.sleep(.03)
         self.fail(data["status"])
 
+    def private_review(self):
+        os.environ.update(APP_PASSWORD_HASH=auth.hash_password("test password"), APP_SESSION_SECRET="test")
+        c, _, browser, path = self.launch()
+        session = main.app.state.assistant
+        session.info.update(unanswered=["fake question"], warnings=["fake warning"])
+        review = c.get("/apply").json()
+        self.assertNotIn("value", review["entered"][0])
+        self.assertEqual(c.post(path + "/reveal/0").json()["value"], "Test")
+        self.assertEqual(review["unanswered"], ["fake question"])
+        self.assertEqual(review["warnings"], ["fake warning"])
+        self.assertEqual(c.get(path + "/screenshot").content, b"picture")
+        self.assertTrue(c.put("/vault/resume", content=PDF, headers=HEADERS).json()["resume"])
+        return c, browser, path, session
+
+    def assert_review_gone(self, c, path, session):
+        self.assertIsNone(c.get("/apply").json())
+        screenshot = c.get(path + "/screenshot")
+        self.assertEqual(screenshot.status_code, 404)
+        self.assertNotIn(b"picture", screenshot.content)
+        self.assertEqual(c.post(path + "/mark").status_code, 404)
+        self.assertEqual(session.info, {})
+        self.assertEqual(session.values, [])
+        self.assertIsNone(session.picture)
+        self.assertIsNone(session.task)
+
+    def test_delete_review(self):
+        c, browser, path, session = self.private_review()
+        response = c.delete("/vault")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["resume"])
+        self.assertFalse(response.json()["answers"]["first_name"])
+        browser.close.assert_awaited_once()
+        self.assert_review_gone(c, path, session)
+        self.assertIsNone(main.app.state.pending_delete)
+
+    def test_delete_close_failure(self):
+        c, browser, path, session = self.private_review()
+        browser.close.side_effect = RuntimeError("private")
+        for attempt in (1, 2):
+            response = c.delete("/vault")
+            self.assertEqual(response.status_code, 503)
+            self.assertNotIn("private", response.text)
+            self.assertIn("retry vault deletion", response.text)
+            self.assertEqual(browser.close.await_count, attempt)
+            self.assert_review_gone(c, path, session)
+            self.assertEqual(c.post("/internships/1/apply").status_code, 409)
+            retained = c.get("/vault").json()
+            self.assertIs(retained["answers"]["first_name"], True)
+            self.assertEqual(c.post("/vault/reveal/first_name").json()["value"], "Test")
+            self.assertTrue(retained["resume"])
+
+        browser.close.side_effect = None
+        self.assertEqual(c.delete("/vault").status_code, 200)
+        self.assertEqual(browser.close.await_count, 3)
+        self.assertIsNone(session.pending_close)
+        self.assertIsNone(main.app.state.pending_delete)
+        self.assert_review_gone(c, path, session)
+        cleared = c.get("/vault").json()
+        self.assertFalse(cleared["answers"]["first_name"])
+        self.assertFalse(cleared["resume"])
+
+    def test_apply_audit(self):
+        with self.assertLogs("seattle.audit", "INFO") as logs:
+            c, _, _, path = self.launch()
+            self.assertEqual(c.post(path + "/discard").status_code, 200)
+        events = [json.loads(r.getMessage()) for r in logs.records]
+        start, = [e for e in events if e["event"] == "apply_start"]
+        self.assertEqual(start["domain"], "example.org")
+        self.assertIn("contact", start["categories"])
+        self.assertIn("cover_letter", start["categories"])
+        self.assertEqual(events[-1]["event"], "apply_discarded")
+        for private in ("Test", "latest", "picture", JOB["url"], path.split("/")[-1]):
+            self.assertNotIn(private, str(events))
+
     def test_discard(self):
         c, page, browser, path = self.launch()
         self.assertEqual(c.post("/internships/1/apply").status_code, 409)
-        self.assertEqual(c.get(path + "/screenshot").content, b"picture")
+        # Explicit development without login must never capture or serve a PNG.
+        self.assertFalse(c.get("/apply").json()["screenshot_available"])
+        self.assertEqual(c.get(path + "/screenshot").status_code, 404)
         self.assertEqual(c.post(path + "/discard").json()["status"], "discarded")
         browser.close.assert_awaited_once()
         self.assertEqual(c.get(path + "/screenshot").status_code, 404)
+        self.assertEqual(c.post(path + "/reveal/0").status_code, 404)
         self.assertEqual(c.post(path + "/mark").status_code, 409)
         self.assertEqual(c.get("/applications").json()[0]["stage"], "saved")
 
     def test_session_timeout(self):
         with patch.object(assistant, "WATCH_SECONDS", .25):
             c, _, browser, path = self.launch()
-            self.wait(c, "timed_out")
+            self.assertEqual(self.wait(c, "timed_out")["code"], "review_timeout")
             browser.close.assert_awaited_once()
             self.assertEqual(c.get("/applications").json()[0]["stage"], "saved")
 
@@ -274,3 +366,121 @@ class Apply(IsolatedDatabase):
         record, = c.get("/applications").json()
         self.assertEqual(record["date_applied"], datetime.now(timezone.utc).date().isoformat())
         self.assertEqual(record["stage"], "applied")
+
+
+class Diagnostics(unittest.IsolatedAsyncioTestCase):
+    async def exercise(self, code, *, html=GREENHOUSE, target=JOB["url"], status=200,
+                       failure=None, captcha=False, timeout=False, message="Apply"):
+        page = Page(html)
+        page.message = message
+        page.url = target
+        page.captcha = captcha
+        page.set_default_timeout = MagicMock()
+        page.wait_for_selector = AsyncMock()
+        page.goto = AsyncMock(return_value=MagicMock(ok=status == 200, status=status))
+        factory = MagicMock()
+        driver = factory.return_value.__aenter__.return_value
+        browser = AsyncMock()
+        driver.chromium.launch = AsyncMock(return_value=browser)
+        browser.new_context.return_value.new_page.return_value = page
+        url = JOB["url"] + "/private-path?private-query"
+        secrets = [url, "private-path", "private-query", "vault-secret", "resume-secret",
+                   "letter-secret", "First name", "Why our company?"]
+        if failure:
+            error = (TimeoutError if timeout else RuntimeError)(" ".join(secrets))
+            if failure == "setup":
+                driver.chromium.launch.side_effect = error
+            elif failure == "navigation":
+                page.goto.side_effect = error
+            else:
+                setattr(page, failure, AsyncMock(side_effect=error))
+        session = assistant.Session(JOB | {"id": 1})
+
+        async def stop_after_review():
+            while session.info["status"] == "filling":
+                await asyncio.sleep(.001)
+            session.stop.set()
+
+        with self.assertLogs(assistant.LOG, level="WARNING") as logs:
+            await asyncio.wait_for(asyncio.gather(stop_after_review(), session.run(
+                factory, url, {"first_name": "vault-secret"}, b"resume-secret", "letter-secret")), 2)
+        diagnostics = {k: v for k, v in session.info.items() if k not in ("entered", "unanswered")}
+        self.assertNotIn(session.info["id"], str(logs.output))
+        for secret in secrets:
+            self.assertNotIn(secret, str(logs.output) + str(diagnostics))
+        self.assertEqual(session.info["code"], code)
+        self.assertTrue(session.info["message"])
+        self.assertEqual(session.info["status"], "ready_for_review" if captcha or failure == "screenshot"
+                         else "timed_out" if timeout else "failed")
+        return session.info, page
+
+    async def test_employer_terms_before_fill(self):
+        _, page = await self.exercise("manual_only", message="We do not allow automated applications.")
+        self.assertFalse(hasattr(page, "release"))
+        self.assertTrue(all(el.value is None for el in page.controls))
+
+    async def test_failures(self):
+        await self.exercise("setup_failed", failure="setup")
+        await self.exercise("navigation_failed", failure="navigation")
+        for status in (403, 429, 500):
+            info, _ = await self.exercise("http_error", status=status)
+            self.assertEqual(info["http_status"], status)
+            self.assertIn(str(status), info["message"])
+        for html in ('<form/>', '<form><input type="submit"/></form>', '<iframe/>'):
+            await self.exercise("no_form_found", html=html)
+        await self.exercise("fill_failed", failure="evaluate_handle")
+        await self.exercise("navigation_failed", failure="inner_text")
+        await self.exercise("navigation_timeout", failure="navigation", timeout=True)
+        await self.exercise("fill_timeout", failure="evaluate_handle", timeout=True)
+
+    async def test_redirect_and_screenshot(self):
+        for host in ("other.example.org", "jobs.lever.co.example.org"):
+            _, page = await self.exercise("untrusted_redirect", target="https://" + host)
+            self.assertFalse(hasattr(page, "release"))
+        info, page = await self.exercise("screenshot_failed", target="https://jobs.lever.co/a/b/apply",
+                                         failure="screenshot")
+        self.assertFalse(info["screenshot_available"])
+        self.assertEqual(page.controls[0].value, "vault-secret")
+        info, page = await self.exercise("captcha_detected", captcha=True)
+        self.assertTrue(info["captcha"])
+        self.assertEqual(info["entered"], [])
+
+    async def test_guard_blocks_private_dns(self):
+        route = MagicMock()
+        route.request.url = "https://jobs.lever.co/a/b/apply"
+        route.request.frame.parent_frame = None
+        route.request.method = "GET"
+        route.abort = AsyncMock()
+        session = assistant.Session(JOB | {"id": 1})
+        with patch.object(asyncio.get_running_loop(), "getaddrinfo",
+                          AsyncMock(return_value=[(0, 0, 0, "", ("127.0.0.1", 443))])):
+            await assistant.guard_route(route, JOB["url"], session)
+        route.abort.assert_awaited_once()
+        route.fetch.assert_not_called()
+        self.assertEqual(session.blocked, "navigation_blocked")
+
+    async def test_redirect_location_guard(self):
+        for host, expected in (("linkedin.com", "navigation_blocked"),
+                               ("uk.indeed.com", "navigation_blocked"),
+                               ("other.example.org", "untrusted_redirect"),
+                               ("jobs.ashbyhq.com", None)):
+            route = MagicMock()
+            route.request.url = JOB["url"]
+            route.request.frame.parent_frame = None
+            route.request.method = "GET"
+            route.fetch = AsyncMock(return_value=MagicMock(
+                status=302, headers={"location": f"https://{host}/form"}))
+            route.abort = AsyncMock()
+            route.fulfill = AsyncMock()
+            session = assistant.Session(JOB | {"id": 1})
+            session.stage = "navigation"
+            with patch.object(asyncio.get_running_loop(), "getaddrinfo",
+                              AsyncMock(return_value=[(0, 0, 0, "", ("8.8.8.8", 443))])):
+                await assistant.guard_route(route, JOB["url"], session)
+            self.assertEqual(session.blocked, expected)
+            route.fetch.assert_awaited_once_with(max_redirects=0, timeout=15000)
+            if expected:
+                route.abort.assert_awaited_once()
+                route.fulfill.assert_not_called()
+            else:
+                route.fulfill.assert_awaited_once()

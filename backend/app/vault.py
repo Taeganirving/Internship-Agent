@@ -6,7 +6,7 @@ from tempfile import NamedTemporaryFile
 from typing import Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 LIMIT = 5 * 1024 * 1024
 PRIVATE = "Prefer not to say"
@@ -49,14 +49,17 @@ def resume_path(db):
 
 def read(db):
     row = db.execute("SELECT answers FROM answer_vault WHERE id=1").fetchone()
-    answers = Answers.model_validate_json(row[0]) if row else Answers()
+    try:
+        answers = Answers.model_validate_json(row[0]) if row else Answers()
+    except (TypeError, ValueError):
+        raise HTTPException(503, "Saved answers unreadable. Restore a backup or clear the vault.") from None
     return answers.model_dump()
 
 
 def summary(db):
     answers = read(db)
     path = resume_path(db)
-    return dict(answers=answers, completed=sum(map(bool, answers.values())),
+    return dict(answers={k: bool(v) for k, v in answers.items()}, completed=sum(map(bool, answers.values())),
                 total=len(answers), resume=path.is_file() and not path.is_symlink())
 
 
@@ -78,3 +81,30 @@ async def upload(request, db):
             os.replace(tmp.name, path)
         finally:
             Path(tmp.name).unlink(missing_ok=True)
+
+
+GROUPS = {
+    "contact": ("first_name", "last_name", "email", "phone", "city", "state"),
+    "links": ("linkedin_url", "github_url", "portfolio_url"),
+    "education": ("school", "degree", "graduation_date"),
+    "work_authorization": ("work_authorization", "sponsorship_needed", "willing_to_relocate", "earliest_start_date"),
+    "demographics": ("gender", "race_ethnicity", "veteran_status", "disability_status"),
+}
+
+
+class SaveAnswers(Answers):
+    save_demographics: bool = Field(False, strict=True)
+
+
+def save(db, item):
+    changes = item.model_dump(exclude_unset=True, exclude={"save_demographics"})
+    if not item.save_demographics and any(changes.get(k) not in (None, "", PRIVATE)
+                                         for k in GROUPS["demographics"]):
+        raise HTTPException(422, "Confirm saving demographic answers")
+    merged = Answers(**(read(db) | changes))
+    db.execute("INSERT OR REPLACE INTO answer_vault VALUES(1, ?)", (merged.model_dump_json(),))
+
+
+def selected(db, categories):
+    answers = read(db)
+    return {key: answers[key] for group in categories for key in GROUPS.get(group, ())}

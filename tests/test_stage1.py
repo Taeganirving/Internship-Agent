@@ -101,6 +101,7 @@ class API(IsolatedDatabase):
         self.assertEqual(c.get("/health").json(), {"status": "healthy", "database": "initialized"})
         objective = c.get("/objective").json()
         self.assertEqual(objective["target_date"], "2028-01-01")
+        self.assertEqual(objective["move_fund_target_usd"], 10000)
         self.assertEqual(objective["days_remaining"], 380)
         response = c.post("/internships", json=JOB)
         self.assertEqual(response.status_code, 201)

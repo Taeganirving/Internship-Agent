@@ -10,7 +10,7 @@ def get_connection():
     # FastAPI may run dependency setup and teardown on different workers.
     path = Path(os.getenv("DATABASE_PATH") or DB_PATH)
     path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(path, check_same_thread=False)
+    connection = sqlite3.connect(path, timeout=1.5, check_same_thread=False)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
@@ -20,7 +20,18 @@ def initialize_database():
     connection = get_connection()
 
     try:
+        connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("BEGIN IMMEDIATE")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS ai_policy (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                rules_only INTEGER NOT NULL DEFAULT 0,
+                day TEXT NOT NULL DEFAULT '',
+                requests INTEGER NOT NULL DEFAULT 0,
+                forced INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+        connection.execute("INSERT OR IGNORE INTO ai_policy(id) VALUES(1)")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS internships (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -82,7 +93,10 @@ def initialize_database():
             id INTEGER PRIMARY KEY CHECK(id=1), answers TEXT NOT NULL
         )""")
         additions = {
-            "internships": {"source": "TEXT NOT NULL DEFAULT 'manual'",
+            "drafts": {"listing_hash": "TEXT", "fallback": "INTEGER", "reason": "TEXT"},
+            "internships": {"board_key": "TEXT", "misses": "INTEGER NOT NULL DEFAULT 0",
+                            "url_changed_at": "TEXT",
+                            "source": "TEXT NOT NULL DEFAULT 'manual'",
                             "discovered_at": "TEXT", "last_seen_at": "TEXT",
                             "explanation": "TEXT", "missing_skills": "TEXT",
                             "analysis": "TEXT", "analysis_provider": "TEXT",

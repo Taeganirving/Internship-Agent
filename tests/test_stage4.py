@@ -9,7 +9,7 @@ from backend.app import auth, main
 from test_stage1 import IsolatedDatabase, JOB, client_for_test
 
 PASSWORD = "fake test password + & %"
-SECRET = "fake-test-session-secret-only"
+SECRET = "fake-test-session-secret-only-0123456789"
 HEADER = {"X-Requested-With": "fetch"}
 
 
@@ -24,8 +24,8 @@ class Stage4(IsolatedDatabase):
 
     def hosted(self):
         os.environ.update(APP_ENV="production", APP_PASSWORD_HASH=self.encoded,
-                          APP_SESSION_SECRET=SECRET, LLM_PROVIDER="rules")
-        return self.enterContext(client_for_test(main.app, base_url="https://private.example",
+                          APP_SESSION_SECRET=SECRET, APP_TRUSTED_HOSTS="private.example.ts.net", LLM_PROVIDER="rules")
+        return self.enterContext(client_for_test(main.app, base_url="https://private.example.ts.net",
                                                  client=("192.0.2.8", 9999)))
 
     def test_closed(self):
@@ -54,7 +54,7 @@ class Stage4(IsolatedDatabase):
         self.assertNotIn("fake-wrong", bad.text)
         result = c.post("/login", data={"password": PASSWORD}, follow_redirects=False)
         self.assertEqual(result.status_code, 303)
-        for flag in ("HttpOnly", "Secure", "SameSite=lax", "Path=/", "Max-Age=1209600"):
+        for flag in ("HttpOnly", "Secure", "SameSite=lax", "Path=/", "Max-Age=604800"):
             self.assertIn(flag, result.headers["set-cookie"])
         self.assertIn("Objective tracker", c.get("/").text)
         self.assertEqual(c.get("/docs").status_code, 404)
@@ -126,6 +126,15 @@ class Stage4(IsolatedDatabase):
                 page = local.get(path)
                 self.assertEqual(page.status_code, 200)
                 self.assertNotRegex(page.text, r"https?://|innerHTML|[·—…↗◈•]")
+            script = local.get("/static/dashboard.js").text
+            for marker in ("api('/discover/status')", "setTimeout(checkDiscovery", "checkDiscovery();",
+                           "job.boards_completed", "job.current_board", "job.elapsed_seconds",
+                           "job.sources.filter", "button.disabled = running", "event.persisted"):
+                self.assertIn(marker, script)
+            completion = script.split("job.state === 'completed'")[1].split("catch (error)")[0]
+            self.assertIn("await refresh()", completion)
+            self.assertIn("$('sort').value = 'new'", completion)
+            self.assertNotIn("location.hash", completion)
             html = local.get("/").text
             listings = html.split('<section id="listings">')[1].split('</section>')[0]
             self.assertIn('id="run" class="primary">Discover jobs', listings)

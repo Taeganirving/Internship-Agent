@@ -27,3 +27,4 @@ dist/
 Thumbs.db
 *.resume.pdf*
 *.sqlite*
+*.discovery.lock

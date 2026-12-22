@@ -9,8 +9,14 @@
 <header><div class="wrap row">
 <strong class="brand">Project Seattle</strong>
 <span id="model" role="status">Checking the provider...</span>
-<button id="logout">Sign out</button></div></header>
+<span id="session-actions"><button id="logout">Sign out</button> <button id="logout-all">Sign out everywhere</button></span></div></header>
 <main class="wrap">
+<section class="panel" aria-label="AI privacy">
+<p id="sharing">Rules run locally by default. A key alone no longer enables Gemini. Existing explicit LLM_PROVIDER=gemini settings remain active unless overridden here.</p>
+<p>Gemini sends listing text and selected profile facts to Google. Unpaid service inputs and outputs may be reviewed by people and used to improve products. Under paid service terms Google does not use them for product improvement. Safety logging may still apply. Check your billing and regional terms. This app cannot detect your tier.</p>
+<button id="rulesOnly">Use local rules</button>
+<button id="restoreProvider" hidden>Restore server provider (may enable Gemini)</button>
+</section>
 <section class="panel hero" aria-label="Objective tracker">
 <svg viewBox="0 0 600 230" preserveAspectRatio="xMaxYMax meet" aria-hidden="true">
 <circle cx="420" cy="90" r="71" fill="#fabc86"/>
@@ -57,7 +63,7 @@
 <section id="discover" hidden><h2>Add a listing</h2>
 <form class="panel" id="import">
 <p>LinkedIn and Indeed are recommendation-only. These links are never fetched. Other public pages may be read once to fill missing fields.</p>
-<label>Public listing URL<input type="url" name="url" required></label>
+<label>Public HTTPS listing URL<input type="url" name="url" required></label>
 <div class="row"><label>Title<input name="title"></label><label>Company<input name="company"></label><label>Location<input name="location"></label></div>
 <label>Description<textarea name="description" rows="4"></textarea></label>
 <p>Your entries take priority over imported details. To add a listing without loading the page, enter the URL, job title and company, then choose Add manually.</p>
@@ -66,10 +72,12 @@
 </form></section>
 <section id="settings" hidden>
 <h2>Answer vault</h2>
-<p>Saved on the dashboard PC. No answers go to an AI model. Apply shares matching answers and files with the listing site, which may save them immediately.</p>
+<p>Saved on the dashboard PC. No answers go to an AI model. Apply shares only selected categories with the listing site, which may save them immediately.</p>
 <form id="vault" class="panel" autocomplete="off">
 <p id="complete" role="status"></p>
 <div id="answers"></div>
+<p>Only changed fields are saved. To clear an answer, edit it and leave it empty. Demographics default to Prefer not to say.</p>
+<label><input id="saveDemographics" type="checkbox"> Save custom demographic answers with this update</label>
 <div class="row"><button class="primary" disabled>Save answers</button>
 <button type="button" id="clear">Delete answers and resume</button></div>
 <p role="status" id="vaultMessage"></p></form>

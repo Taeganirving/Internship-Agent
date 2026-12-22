@@ -1,5 +1,9 @@
 """Public job boards. No credentials or listing-page visits."""
+import threading
+import time
+from email.utils import parsedate_to_datetime
 import html
+import json
 import os
 import re
 from html.parser import HTMLParser
@@ -54,23 +58,36 @@ class Page(HTMLParser):
         self.parts = []
         self.tags = {}
         self.tag = ""
+        self.hidden = []
         self.feed(markup)
         self.close()
 
     def handle_starttag(self, tag, attrs):
+        data = dict(attrs)
+        style = re.sub(r"\s+", "", data.get("style") or "").lower()
+        if (self.hidden or tag in {"script", "style", "template", "noscript"}
+                or "hidden" in data or (data.get("aria-hidden") or "").lower() == "true"
+                or re.search(r"display:none|visibility:hidden|opacity:0(?:;|$)|font-size:0", style)):
+            if tag not in {"area", "base", "br", "col", "embed", "hr", "img", "input",
+                           "link", "meta", "param", "source", "track", "wbr"}:
+                self.hidden.append(tag)
+            return
         if tag == "meta":
-            data = dict(attrs)
             key = data.get("property") or data.get("name") or ""
             self.meta[key.lower()] = (data.get("content") or "").strip()
-        if tag in ("title", "h1", "script", "style"):
+        if tag in ("title", "h1"):
             self.tag = tag
 
     def handle_endtag(self, tag):
+        if self.hidden:
+            if tag == self.hidden[-1]:
+                self.hidden.pop()
+            return
         if self.tag == tag:
             self.tag = ""
 
     def handle_data(self, data):
-        if self.tag in ("script", "style"):
+        if self.hidden:
             return
         if self.tag:
             self.tags.setdefault(self.tag, []).append(data.strip())
@@ -103,18 +120,85 @@ def ashby(row):
 ADAPTERS = {"greenhouse": greenhouse, "lever": lever, "ashby": ashby}
 
 
-def fetch(source):
+BOARD_LIMIT = 16 * 1024 * 1024
+PACE = 0.25
+
+
+class HostBackoff(Exception):
+    pass
+
+
+class BoardTooLarge(ValueError):
+    pass
+
+
+class HostGate:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.next_request = self.cooldown = 0
+
+    def read(self, url, remaining):
+        with self.lock:
+            now = time.monotonic()
+            if now < self.cooldown:
+                raise HostBackoff
+            if self.next_request > now:
+                time.sleep(self.next_request - now)
+            options = settings()
+            options["headers"]["Accept-Encoding"] = "identity"
+            if remaining:
+                options["timeout"] = min(options["timeout"], remaining())
+            try:
+                with httpx.Client(**options) as client, client.stream("GET", url) as response:
+                    if response.status_code in (429, 503):
+                        self.cooldown = time.monotonic() + retry_delay(response.headers.get("Retry-After", ""))
+                    response.raise_for_status()
+                    if response.status_code == 206 or "next" in response.links:
+                        raise ValueError("Partial board")
+                    if response.headers.get("content-encoding", "identity").lower() != "identity":
+                        raise ValueError("Unexpected encoding")
+                    data = bytearray()
+                    for chunk in response.iter_bytes():
+                        if remaining:
+                            remaining()
+                        if len(data) + len(chunk) > BOARD_LIMIT:
+                            raise BoardTooLarge
+                        data.extend(chunk)
+                    return data
+            finally:
+                self.next_request = time.monotonic() + PACE
+
+
+def retry_delay(value):
+    value = value.strip()
+    if value.isascii() and value.isdigit():
+        return max(PACE, float(value))
+    try:
+        return max(PACE, parsedate_to_datetime(value).timestamp() - time.time())
+    except (ValueError, TypeError, OverflowError, OSError):
+        return 60
+
+
+GATES = {httpx.URL(endpoint).host: HostGate() for endpoint in ENDPOINTS.values()}
+
+
+def fetch(source, *, remaining=None):
     provider = source["provider"]
     if not re.fullmatch(r"[A-Za-z0-9_-]+", source["token"]):
         raise ValueError("Invalid token")
     url = ENDPOINTS[provider].format(**source)
-    with httpx.Client(**settings()) as client:
-        payload = client.get(url).raise_for_status().json()
+    payload = json.loads(GATES[httpx.URL(url).host].read(url, remaining))
     rows = payload if provider == "lever" else payload["jobs"]
     if not isinstance(rows, list):
         raise ValueError("Invalid job list")
+    if isinstance(payload, dict) and (
+            payload.get("hasMore") or payload.get("next") or
+            (payload.get("meta") or {}).get("total", len(rows)) != len(rows)):
+        raise ValueError("Partial board")
     jobs = []
     for row in rows:
+        if remaining:
+            remaining()
         if provider == "ashby" and row.get("isListed") is False:
             continue
         title, location, description, link = ADAPTERS[provider](row)

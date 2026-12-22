@@ -5,12 +5,17 @@ import json
 import os
 import re
 import sqlite3
-from contextlib import closing, redirect_stdout
+import threading
+import time
+from concurrent.futures import Future
+from pathlib import Path
+from contextlib import closing, nullcontext, redirect_stdout
 from datetime import datetime, timezone
 
 import httpx
 
 from . import database, sources
+from .security import audit
 from .profile import PROFILE
 from .scoring import RuleScorer, graduate_only, mentions
 
@@ -66,26 +71,39 @@ class Listings:
         self.db = db
         self.urls = {}
         self.keys = {}
+        self.saved = set()
         if db is not None:
             db.execute("BEGIN IMMEDIATE")
-            for row in db.execute("SELECT id,url,title,company,location,source FROM internships ORDER BY id"):
+            for row in db.execute("SELECT id,url,title,company,location,source,board_key FROM internships ORDER BY id"):
                 self.index(row)
 
     def index(self, row):
         self.urls[row["url"]] = row
         key = identity(row)
         if key:
-            self.keys.setdefault(key, row)
+            if key not in self.keys or self.keys[key]["id"] == row["id"]:
+                self.keys[key] = row
 
-    def save(self, job, source, seen, match=None):
+    def save(self, job, source, seen, match=None, board_key=None):
         db = self.db
         old = self.urls.get(job["url"]) or self.keys.get(identity(job))
         if old and db is None:
             return old["id"], False
         if old:
             idx = old["id"]
-            db.execute("UPDATE internships SET last_seen_at=? WHERE id=?", (seen, idx))
-            if old["source"] != source or old["url"] != job["url"]:
+            if old["source"] != source or (old["board_key"] and old["board_key"] != board_key):
+                return idx, False
+            if board_key and idx in self.saved:
+                return idx, False
+            self.saved.add(idx)
+            if board_key and old["url"] != job["url"]:
+                db.execute("UPDATE internships SET url=?, url_changed_at=? WHERE id=?",
+                           (job["url"], seen, idx))
+                self.urls.pop(old["url"], None)
+                self.index(dict(old) | {"url": job["url"]})
+            db.execute("UPDATE internships SET last_seen_at=?, board_key=?, misses=0 WHERE id=?",
+                       (seen, board_key, idx))
+            if not board_key and old["url"] != job["url"]:
                 return idx, False
             # Only fill missing manual fields. Never replace user-provided content.
             previous = db.execute("SELECT * FROM internships WHERE id=?", (idx,)).fetchone()
@@ -99,7 +117,7 @@ class Listings:
             self.index(job | {"id": 0})
             return 0, True
         match = match or score(job)
-        values = job | dict(source=source, seen=seen, score=match.match_score,
+        values = job | dict(source=source, board=board_key, seen=seen, score=match.match_score,
                             explanation=match.explanation, gaps=json.dumps(match.missing_skills))
         if old:
             db.execute("""UPDATE internships SET title=:title, company=:company, location=:location,
@@ -108,11 +126,12 @@ class Listings:
                        values | {"id": idx})
         else:
             idx = db.execute("""INSERT INTO internships
-                (title, company, location, description, url, source, discovered_at, last_seen_at,
+                (title, company, location, description, url, source, board_key, discovered_at, last_seen_at,
                  match_score, explanation, missing_skills)
-                VALUES (:title,:company,:location,:description,:url,:source,:seen,:seen,
+                VALUES (:title,:company,:location,:description,:url,:source,:board,:seen,:seen,
                         :score,:explanation,:gaps)""", values).lastrowid
-        self.index(job | {"id": idx, "source": source})
+        self.saved.add(idx)
+        self.index(job | {"id": idx, "source": source, "board_key": board_key})
         return idx, not old
 
 
@@ -120,24 +139,115 @@ def configured():
     return [s for s in sources.SOURCES if s["verified"]]
 
 
-def run(db, boards):
+def validate(boards):
     sources.settings()
     minimum = int(os.getenv("DISCOVER_MIN_SCORE") or 0)
     remote = os.getenv("DISCOVER_ALLOW_REMOTE_US", "false").lower()
     if not boards or not 0 <= minimum <= 100 or remote not in ("true", "false", "1", "0"):
         raise ValueError("Invalid discovery configuration or no matching boards")
-    started = stamp()
+    return minimum, remote
+
+
+RUNTIME_SECONDS = 300
+
+
+class DiscoveryBusy(ValueError):
+    pass
+
+
+def acquire_lock(db):
+    # The OS releases this advisory lock on close or process exit. Never
+    # unlink the file while another process could have it open.
+    filename = db.execute("PRAGMA database_list").fetchone()[2] if db is not None else None
+    path = Path(filename or os.getenv("DATABASE_PATH") or database.DB_PATH).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(str(path) + ".discovery.lock", "a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        handle.close()
+        raise DiscoveryBusy("Discovery already running") from exc
+    return handle
+
+
+class Budget:
+    def __init__(self):
+        self.deadline = time.monotonic() + RUNTIME_SECONDS
+        self.pending = None
+
+    def remaining(self):
+        seconds = self.deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError
+        return seconds
+
+    def fetch(self, board):
+        # A socket timeout alone cannot bound a trickling response. Only
+        # the coordinator touches SQLite or publishes progress.
+        future = self.pending = Future()
+
+        def read():
+            try:
+                future.set_result(sources.fetch(board, remaining=self.remaining))
+            except Exception as exc:
+                future.set_exception(exc)
+
+        try:
+            threading.Thread(target=read, daemon=True).start()
+        except RuntimeError:
+            self.pending = None
+            raise
+        return future.result(timeout=self.remaining())
+
+
+def run(db, boards, *, progress=None, started=None):
+    try:
+        lock = acquire_lock(db)
+    except DiscoveryBusy:
+        audit("discovery_busy")
+        raise
+    budget = Budget()
+    audit("discovery_start")
+    status = "failed"
+    try:
+        with db if db is not None else nullcontext():
+            summary = _run(db, boards, budget, progress, started)
+        status = "completed"
+        return summary
+    except TimeoutError:
+        status = "timeout"
+        raise
+    finally:
+        if budget.pending:
+            budget.pending.add_done_callback(lambda _: lock.close())
+        else:
+            lock.close()
+        audit("discovery_finish", status=status)
+
+
+def _run(db, boards, budget, progress, started):
+    minimum, remote = validate(boards)
+    started = started or stamp()
     totals = dict.fromkeys(("fetched", "accepted", "new", "duplicate", "rejected"), 0)
     reports = []
     preview = Listings(None) if db is None else None
     for board in boards:
+        budget.remaining()
+        if progress:
+            progress(board["company"], reports, totals)
         counts = dict.fromkeys(totals, 0)
         error = None
         try:
-            jobs = sources.fetch(board)
+            jobs = budget.fetch(board)
             counts["fetched"] = len(jobs)
             accepted = []
             for job in jobs:
+                budget.remaining()
                 if decide(job, remote in ("true", "1"))[0]:
                     match = score(job) if minimum else None
                     if not minimum or match.match_score >= minimum:
@@ -149,18 +259,34 @@ def run(db, boards):
         except Exception as exc:
             # Untrusted board payloads may fail during decoding or normalization.
             error = type(exc).__name__
-        if not error and accepted:
+        audit("discovery_provider", provider=board["provider"], status="error" if error else "ok")
+        budget.remaining()
+        if not error:
             seen = stamp()
             listings = preview or Listings(db)
+            key = board["provider"] + "/" + board.get("token", board["company"])
+            if db is not None:
+                # Count presence before filters, including jobs below the score threshold.
+                db.execute("UPDATE internships SET misses=min(2,misses+1) WHERE board_key=?", (key,))
+                for job in jobs:
+                    budget.remaining()
+                    prior = listings.urls.get(job["url"]) or listings.keys.get(identity(job))
+                    if prior and prior["board_key"] == key:
+                        db.execute("UPDATE internships SET misses=0,last_seen_at=? WHERE id=?",
+                                   (seen, prior["id"]))
             for job, match in accepted:
-                _, created = listings.save(job, board["provider"], seen, match)
+                budget.remaining()
+                _, created = listings.save(job, board["provider"], seen, match, key)
                 counts["new" if created else "duplicate"] += 1
             if db is not None:
                 db.commit()  # Never hold the SQLite writer lock during the next fetch.
         reports.append(dict(company=board["company"], provider=board["provider"], error=error, **counts))
         for key in totals:
             totals[key] += counts[key]
+    budget.remaining()
     totals["errors"] = sum(r["error"] is not None for r in reports)
+    if progress:
+        progress(None, reports, totals)
     finished = stamp()
     if db is not None:
         db.execute("INSERT INTO discovery_runs(started_at,finished_at,sources,totals) VALUES(?,?,?,?)",
@@ -184,7 +310,8 @@ def cli(argv=None):
                 database.initialize_database()
             with closing(database.get_connection()) as db, db:
                 summary = run(db, boards)
-    except (ValueError, sqlite3.Error) as exc:
+    except (ValueError, sqlite3.Error, OSError) as exc:
+        audit("discovery_error")
         print(json.dumps({"error": type(exc).__name__}))
         return 2
     print(json.dumps(summary))

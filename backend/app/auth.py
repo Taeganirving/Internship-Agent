@@ -11,7 +11,8 @@ import time
 import warnings
 
 COOKIE = "seattle_session"
-TTL = 14 * 86400
+TTL = 7 * 86400
+IDLE = 86400
 ITERATIONS = 600_000
 
 
@@ -48,6 +49,10 @@ def mode():
     secret = os.getenv("APP_SESSION_SECRET")
     if encoded is None and secret is None and os.getenv("APP_ENV") == "development":
         return "local"
+    if os.getenv("APP_ENV") != "development":
+        # Reject obvious low-diversity placeholders. Generate with token_urlsafe(48).
+        if not secret or len(secret.strip()) < 32 or len(set(secret.strip())) < 12:
+            return "closed"
     if secret and secret.strip() and encoded:
         try:
             parse_hash(encoded)

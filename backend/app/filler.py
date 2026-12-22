@@ -60,7 +60,16 @@ META = r"""el => {
  const group = el.closest('fieldset,[role=radiogroup],.application-question,.field');
  const nearby = group?.querySelector('label,.application-label')?.innerText;
  const question = group?.querySelector('legend')?.innerText || group?.getAttribute('aria-label');
- return {type, name:el.name || el.id, label:type === 'radio' ? question || text || nearby || '' :
+ const rect = el.getBoundingClientRect();
+ let concealed = !!el.closest('[hidden],[inert],[aria-hidden="true" i]') ||
+   rect.width < 3 || rect.height < 3 || rect.right <= 0 || rect.left >= innerWidth ||
+   rect.bottom + scrollY <= 0;
+ for (let n = el; n; n = n.parentElement) {
+   const style = getComputedStyle(n);
+   if (Number(style.opacity) < 0.1 || style.clipPath !== 'none' || style.clip !== 'auto' ||
+       style.visibility !== 'visible' || style.pointerEvents === 'none') concealed = true;
+ }
+ return {type, concealed, id:el.id, nativeLabel:labels(el), placeholder:el.placeholder, name:el.name || el.id, label:type === 'radio' ? question || text || nearby || '' :
    text || labels(el) || nearby || '', option:labels(el) || el.getAttribute("aria-label") || el.value,
    options:[...(el.options || [])].map(o => o.disabled ? '' : o.label),
    disabled:el.disabled || el.readOnly || el.getAttribute("role") === "combobox"};
@@ -114,17 +123,30 @@ GUARD = """() => {
 }"""
 
 
-async def fill(page, answers, resume=None, letter=""):
+def review_label(label, index):
+    key = match(label)
+    if key:
+        return key.replace("_", " ")
+    for pattern, name in [(r"salary|pay|compensation", "Salary"),
+                          (r"attest|certify|consent|agree|signature", "Legal attestation"),
+                          (r"sponsor|visa", "Sponsorship"), (r"authoriz", "Work authorization"),
+                          (r"gender|race|ethnic|veteran|disabilit", "Demographics")]:
+        if re.search(pattern, label, re.I):
+            return name
+    return f"Other question {index} - check in browser"
+
+
+async def fill(page, answers, resume=None, letter="", *, blocked=lambda: False):
     origin = page.url
     release = await page.evaluate_handle(GUARD)
     try:
-        return await fill_controls(page, answers, resume, letter, origin)
+        return await fill_controls(page, answers, resume, letter, origin, blocked)
     finally:
         await release.evaluate("release => release()")
         await release.dispose()
 
 
-async def fill_controls(page, answers, resume, letter, origin):
+async def fill_controls(page, answers, resume, letter, origin, blocked):
     values = dict(answers, resume=resume, cover_letter=letter)
     for key, left, right, sep in (("full_name", "first_name", "last_name", " "),
                                   ("location", "city", "state", ", ")):
@@ -133,10 +155,13 @@ async def fill_controls(page, answers, resume, letter, origin):
     values["graduation_year"] = answers.get("graduation_date", "")[:4]
     entered, missing, radios = [], {}, set()
     controls = await page.query_selector_all("input:not([type=hidden]),textarea,select")
-    if page.url != origin:
+    if blocked() or page.url != origin:
         raise ValueError("Page changed before filling")
+    usable = False
     captcha = False
     for i, el in enumerate(controls):
+        if blocked() or page.url != origin:
+            raise ValueError("Page changed during filling")
         if await page.query_selector(CAPTCHA):
             captcha = True
             break
@@ -144,8 +169,10 @@ async def fill_controls(page, answers, resume, letter, origin):
         kind = f["type"]
         if kind in {"submit", "button", "reset", "image", "hidden"}:
             continue
-        if kind != "file" and not await el.is_visible():
+        if kind != "file" and (f.get("concealed") or f.get("hidden") or not await el.is_visible()):
             continue
+        if kind in SAFE and not f["disabled"]:
+            usable = True
         label = f["label"] or f["name"] or f"Field {i+1}"
         group = (f["name"] or label) if kind == "radio" else i
         if group in radios:
@@ -155,17 +182,39 @@ async def fill_controls(page, answers, resume, letter, origin):
             key = match(re.sub(r"^_systemfield_", "", f["name"]))
         if not key and (not f["label"] or f["label"] in ("Yes", "No", "Attach", "Upload")):
             key = match(f["name"])
+        # Reject conflicting identifiers and trap names even with a plausible aria label.
+        identifiers = [f.get(k) or "" for k in ("name", "id", "placeholder", "nativeLabel")]
+        if kind == "radio":
+            identifiers.pop()
+        names = [match(re.sub(r"^_systemfield_", "", name)) for name in identifiers]
+        if (any(name and name != key for name in names)
+                or (kind != "radio" and f.get("nativeLabel") and match(f["nativeLabel"]) != key
+                    and normalize(f["nativeLabel"]) not in ("attach", "upload"))
+                or re.search(r"honeypot|honey.?pot|trap|leave.?blank|do.?not.?fill|fax|password|credit.?card|ssn|captcha",
+                             " ".join(identifiers), re.I)
+                or (kind == "file" and "resume" not in names)
+                or (kind != "radio" and f.get("name") and key not in names
+                    and f.get("nativeLabel") == "")
+                or (kind == "email" and key != "email")
+                or (kind == "tel" and key != "phone")
+                or (kind == "url" and key not in ("linkedin_url", "portfolio_url", "github_url"))):
+            key = None
+        if blocked() or page.url != origin:
+            raise ValueError("Page changed during filling")
+        if await page.query_selector(CAPTCHA):
+            captcha = True
+            break
         try:
             value = await enter(el, f, key, values.get(key))
         except Exception:
             # Detached, invalid or unsupported controls need manual review.
             value = None
         if value:
-            entered.append(dict(label=label, value=value))
+            entered.append(dict(label=key.replace("_", " "), value=value))
             missing.pop(group, None)
             if kind == "radio":
                 radios.add(group)
         else:
             missing[group] = label
-    return dict(entered=entered, unanswered=list(missing.values()),
+    return dict(usable=usable, entered=entered, unanswered=list(missing.values()),
                 captcha=captcha or bool(await page.query_selector(CAPTCHA)))
