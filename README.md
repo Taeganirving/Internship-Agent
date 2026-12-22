@@ -4,6 +4,10 @@ This is my personal job-search tool. I graduate in December 2027 and want a Seat
 
 It is built for one person: me. It is not a public website.
 
+![Mock dashboard with two invented listings](docs/images/dashboard-demo.svg)
+
+*Static illustration with fictional companies, scores and stages. No live screenshot was used.*
+
 ## Status and limitations
 
 I built this for my own use only. It isn't hosted or built for other users. I handle LinkedIn and Indeed myself, and the app doesn't support bulk applications.
@@ -122,3 +126,5 @@ python3 -m unittest discover -s tests -v
 
 - [API details](docs/api.md)
 - [Backup and restore](docs/runbooks/restore.md)
+
+[Configuration reference](docs/configuration.md) · [Docker](docs/deployment.md#docker) supports dashboard/discovery only, requires production secrets and loopback-only publishing, and lacks Chromium for Apply.

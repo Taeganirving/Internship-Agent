@@ -1,5 +1,7 @@
 # Architecture and trust
 
+![Private dashboard through Serve to one FastAPI worker, SQLite, public boards, optional models and headed Apply](images/architecture.svg)
+
 FastAPI lifespan initializes SQLite. The protected router validates listing fields and stores RuleScorer output on insertion. The dashboard in backend/app/static joins applications and reminders to listings by ID. It builds DOM text nodes and allows only HTTP(S) external links with opener and referrer isolation. It loads no external assets. No scheduler runs inside the app.
 
 ## Trust boundary

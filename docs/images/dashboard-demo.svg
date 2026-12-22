@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 300" font-family="sans-serif" fill="#142d44" font-size="18">
+<title>Demo data — not real listings</title>
+<rect width="900" height="300" rx="16" fill="#edf3f6"/>
+<path fill="#142d44" d="M0 0H900V68H0Z"/>
+<text x="32" y="43" font-weight="bold" fill="white" font-size="24">Project Seattle</text>
+<text x="868" y="42" text-anchor="end" fill="#84e8d9">Demo data — not real listings</text>
+<text x="32" y="113" font-weight="bold" font-size="24">Listings</text>
+<text x="550" y="113">Fit score</text><text x="710" y="113">Stage</text>
+<g fill="white"><rect x="24" y="130" width="852" height="68" rx="10"/><rect x="24" y="208" width="852" height="68" rx="10"/></g>
+<g font-weight="bold"><text x="44" y="158">Example Aerospace</text><text x="44" y="236">Sample Robotics</text></g>
+<g fill="#476077" font-size="16"><text x="44" y="181">Flight software intern</text><text x="44" y="259">Simulation engineer</text></g>
+<g fill="#006859" font-weight="bold"><text x="554" y="171">92</text><text x="554" y="249">84</text></g>
+<text x="710" y="171">Interviewing</text><text x="710" y="249">Saved</text>
+</svg>

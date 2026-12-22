@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" font-family="sans-serif" font-size="18" text-anchor="middle" fill="#123450">
+<title>Private dashboard and connections</title>
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4 0 8Z" fill="#296c78"/></marker></defs>
+<rect width="960" height="380" fill="#f3f7fa"/>
+<g fill="#d4efea">
+<rect x="20" y="40" width="240" height="92" rx="12"/>
+<rect x="340" y="40" width="280" height="92" rx="12" fill="#123450"/>
+<rect x="700" y="40" width="240" height="92" rx="12"/>
+<rect x="20" y="236" width="294" height="120" rx="12"/>
+<rect x="334" y="236" width="292" height="120" rx="12"/>
+<rect x="646" y="236" width="294" height="120" rx="12"/>
+</g>
+<g stroke="#296c78" stroke-width="2" fill="none" marker-end="url(#a)">
+<path d="M260 86H338"/><path d="M620 86H698"/>
+<path d="M430 132V190H167V234"/><path d="M480 132V234"/><path d="M530 132V190H793V234"/>
+</g>
+<text x="140" y="65" font-weight="bold">Browser · dashboard</text>
+<text x="140" y="92">Tailscale Serve only</text><text x="140" y="116">Never Funnel or public</text>
+<g fill="white"><text x="480" y="80" font-weight="bold">FastAPI app</text><text x="480" y="108">Single worker</text></g>
+<text x="820" y="80" font-weight="bold">SQLite</text><text x="820" y="108">Private file</text>
+<g font-weight="bold"><text x="167" y="271">Public ATS APIs</text><text x="480" y="271">Optional models</text><text x="793" y="271">Headed Chromium</text></g>
+<text x="167" y="302">Greenhouse · Lever</text><text x="167" y="330">Ashby</text>
+<text x="480" y="302">Gemini / Ollama opt-in</text><text x="480" y="330">Rules by default</text>
+<text x="793" y="302">Apply · fill only</text><text x="793" y="330">Human submits</text>
+</svg>
