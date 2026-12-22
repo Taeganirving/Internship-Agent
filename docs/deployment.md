@@ -23,3 +23,9 @@ Personal use on Taegan's devices only. Sharing with anyone else requires a separ
 - Keep access, request-body, cookie and debug logging disabled. Restrict and rotate local stderr capture. Audit lines include UTC time, fixed event names, status, known provider names and Apply hostname and selected category names. Keep them private.
 - To rotate, stop the service, regenerate APP_SESSION_SECRET independently, replace its protected runtime value and restart. After suspected exposure also replace APP_PASSWORD_HASH and any exposed provider keys. Rotate after restoring a backup. Verify an old cookie fails and a fresh login works. Sign out everywhere clears sessions immediately without changing credentials.
 - Optional scheduled discovery uses the same environment, local disk and database. Leave the adjacent .discovery.lock file in place. The OS releases the lock when its owner closes or exits.
+
+## Docker
+
+The image is limited to dashboard and discovery. It installs the Playwright package without Chromium or browser dependencies, so Apply is unsupported. Supply production [settings and secrets](configuration.md) at runtime and protect persistent storage under `/data`.
+
+The container listens on all interfaces internally. Never expose it publicly or use host networking. If publishing at all, use only `-p 127.0.0.1:8000:8000` and isolate the container network. Production checks in security.py can reject a non-loopback server address even through a loopback mapping. Verify access privately and keep the checks enabled. Container health alone cannot confirm dashboard access.

@@ -1,3 +1,6 @@
+# Dashboard/discovery only. Playwright lacks Chromium and browser dependencies here.
+# Production settings and secrets required. Internal wildcard listener must stay private.
+# Publish only on loopback (-p 127.0.0.1:8000:8000). See docs/deployment.md.
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=8000 APP_ENV=production DATABASE_PATH=/data/internships.db
 WORKDIR /srv
