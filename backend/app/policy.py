@@ -1,5 +1,4 @@
 """Offline classification shared by listings, imports and browser interception."""
-import ctypes
 from functools import lru_cache
 import os
 import re
@@ -43,25 +42,26 @@ def service(url):
     return None
 
 
+@lru_cache(maxsize=1)
+def _suffix_list():
+    from publicsuffixlist import PublicSuffixList
+    return PublicSuffixList()
+
+
 @lru_cache(maxsize=128)
 def registrable(host):
-    # Use the system's offline Public Suffix List including private suffixes.
+    # HttpUrl supplies ASCII labels (including IDNA). Reject IPs and malformed DNS names.
     try:
-        if os.name != "posix":
-            raise OSError
-        lib = ctypes.CDLL("libpsl.so.5")
-        lib.psl_builtin.restype = ctypes.c_void_p
-        lookup = lib.psl_registrable_domain
-        lookup.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
-        lookup.restype = ctypes.c_char_p
-        context = lib.psl_builtin()
-        result = context and lookup(context, host.encode("ascii"))
-        if result:
-            return result.decode("ascii")
-    except (OSError, AttributeError):
-        # Portable fallback for common employer domains on desktop Windows.
-        if re.fullmatch(r"[a-z0-9-]+\.(?:com|net|org|edu|co\.uk|com\.au)", host):
-            return host
+        host = host.lower().rstrip(".")
+        labels = host.split(".")
+        if (len(host) <= 253 and not labels[-1].isdigit()
+                and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                        for label in labels)):
+            domain = _suffix_list().privatesuffix(host)
+            if domain:
+                return domain
+    except (ImportError, OSError, ValueError, AttributeError, TypeError):
+        pass
     raise HTTPException(403, "Cannot verify registrable domain. Use the listing manually.")
 
 
