@@ -4,6 +4,12 @@ This is my personal job-search tool. I graduate in December 2027 and want a Seat
 
 It is built for one person: me. It is not a public website.
 
+## Status and limitations
+
+I built this for my own use only. It isn't hosted or built for other users. I handle LinkedIn and Indeed myself, and the app doesn't support bulk applications.
+
+I'm still testing Apply on real employer forms. I may need to answer some questions or finish a form by hand. The app doesn't encrypt my saved answers or resume.
+
 ## What it does
 
 - Checks public Greenhouse, Lever, and Ashby job boards for Seattle-area internships and entry-level software roles.
@@ -95,6 +101,8 @@ A login lasts up to seven days and expires after 24 hours without activity. Foll
 - `DATABASE_PATH` pointing to a database file in a private folder outside the project
 
 Keep one app process running so the database and Apply browser stay in one place. Back up the SQLite database and resume PDF together. Anyone who gets those files may be able to read my saved answers, so backups belong in private, protected storage.
+
+See [SECURITY.md](SECURITY.md) for how to report a vulnerability privately.
 
 ## Tests
 
