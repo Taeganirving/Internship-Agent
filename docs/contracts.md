@@ -35,7 +35,7 @@ Manual saves never fetch. Both manual and import reject credentials and warn on 
 
 ## Fill-only invariant
 
-The [Stage 5 endpoints](api.md#apply-help) use the existing middleware. One process owns one active session. Only Taegan submits. The browser worker may fill native controls and observe confirmation. It must never click, press keys or invoke submission. No model receives vault data. See [setup and privacy](../README.md#apply-help).
+The [Stage 5 endpoints](api.md#stage-5-apply-assistant) use the existing middleware. One process owns one active session. Only Taegan submits. The browser worker may fill native controls and observe confirmation. Its only permitted click is a unique visible option in a recognized input’s linked ARIA listbox matching the approved answer after case and whitespace normalization. It must never click buttons, press keys or invoke submission. Missing or ambiguous matches stay unanswered and the worker attempts to clear its own search text when safe. No model receives vault data. See [setup and privacy](../README.md#apply-help).
 
 Apply uses only an explicitly selected cover letter. Vault deletion discards active review. Submission recording preserves later stages. See [API](api.md) for draft versioning, board closure and retry behavior and [storage](data-model.md) for additive columns and discovery locking.
 
@@ -46,3 +46,11 @@ Apply accepts HTTPS on port 443. The exact ATS hosts are `jobs.lever.co`, `jobs.
 The vault summary exposes presence only. A separate explicit choice permits custom demographics to be stored. Per-start sharing is independent. Only selected fields reach the filler. Hidden controls are skipped apart from clearly identified resume file inputs with resume consent. The latest cover letter must be current, match a reviewed ID and pass the same source check as Copy. No automatic submission or bulk operation is provided.
 
 Review entries and PNG stay in memory and are accessible only to the initiating dashboard session during review. Logout or login rotation for that session, logout everywhere, discard, timeout, closure or marking ends access. Development loopback without credentials retains its single local identity and disables screenshot capture and access. Reveals expire on screen after 30 seconds. Data already seen, copied or collected by a site cannot be revoked.
+
+### Apply field matching
+
+Exact question aliases can use selected vault facts, including graduation year and month derived from the saved date. Apply does not read the profile for missing answers. Major, salary, legal attestations and unmatched prompts stay manual. Native selects and radios compare displayed options ignoring case and whitespace. Native checkboxes support a recognized single Yes/No question or an exact labeled option for an approved choice, degree or demographic answer. The worker sets checked state without clicking. A site may ignore a synthetic change, so verify the form before submitting.
+
+Review uses fixed category names and a short list of recognizable question prompts. Other labels fall back to a numbered browser check to avoid reflecting personal information from the page.
+
+Unknown-employer preview uses the bundled publicsuffixlist snapshot dated 2026-12-20, including private suffixes. Invalid hosts, bare suffixes and unavailable lookup return 403 for manual handling. Update by deliberately bumping the requirements pin and testing domain boundaries. Never fetch suffix data at runtime. See [configuration](configuration.md).

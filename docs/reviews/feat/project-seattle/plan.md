@@ -1,3 +1,5 @@
+> **Historical record** · Stage 1 baseline associated with `7a570da` (2026-12-17). All counts and statuses below refer to that earlier review. See [current testing guidance](../../../testing.md).
+
 # T-001 — Baseline documentation and Stage 1 plan review
 
 **Status — PASS WITH ITEMS** for the plan only. Codex wore the roles sequentially. No independent review or human approval is implied.

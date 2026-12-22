@@ -1,3 +1,5 @@
 # Stack
 
-backend/app/main.py uses FastAPI and contextlib. database.py uses pathlib and Python sqlite3. Uvicorn can serve the ASGI app. Root requirements.txt lists optional Playwright for headed Chromium and pins the four core packages including Pydantic for validation and HTTPX for TestClient. No build step.
+FastAPI serves the API and static dashboard through one Uvicorn worker. Pydantic validates inputs. Python sqlite3 stores records locally. The dashboard uses plain JavaScript without a build step.
+
+[Requirements](../requirements.txt) pin the Python web stack, HTTPX and the offline publicsuffixlist snapshot. Playwright is unpinned and headed Apply additionally requires Chromium. Node runs dashboard fixtures. See [testing](testing.md).
