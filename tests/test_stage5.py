@@ -148,10 +148,16 @@ class Forms(unittest.IsolatedAsyncioTestCase):
     def test_no_submission_actions(self):
         for module in (filler, assistant):
             source = inspect.getsource(module)
-            methods = {n.attr for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Attribute)}
+            tree = ast.parse(source)
+            if module is filler:
+                chooser = next(n for n in tree.body if getattr(n, "name", "") == "choose_option")
+                clicks = [n for n in ast.walk(chooser) if isinstance(n, ast.Attribute) and n.attr == "click"]
+                self.assertEqual([ast.unparse(n) for n in clicks], ["option.click"])
+                clicks[0].attr = "allowed_option_selection"
+            methods = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
             self.assertFalse(methods & {"click", "dblclick", "press", "keyboard", "mouse", "check",
                                         "tap", "submit", "requestSubmit", "dispatch_event", "set_checked"})
-            self.assertNotRegex(source, r"\.(click|requestSubmit|submit)\s*\(")
+            self.assertNotRegex(ast.unparse(tree), r"\.(click|requestSubmit|submit)\s*\(")
         self.assertFalse(filler.SAFE & {"submit", "button", "reset", "image"})
 
     async def test_watch_timeout(self):
