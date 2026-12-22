@@ -88,6 +88,10 @@ def browser_error(request):
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             for name in ("origin", "referer"):
                 for value in headers.getlist(name):
+                    if (name == "origin" and value == "null" and not test
+                            and target.scheme == "https" and port != 0
+                            and headers.getlist("sec-fetch-site") == ["same-origin"]):
+                        continue
                     source = urlsplit(value)
                     if (source.scheme != target.scheme or source.hostname != target.hostname
                             or source.username is not None or "\\" in value

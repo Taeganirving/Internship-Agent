@@ -41,6 +41,24 @@ class Security(IsolatedDatabase):
                 self.assertEqual(c.get("/objective").status_code, 503)
                 self.assertEqual(c.post("/login").status_code, 503)
 
+    def test_null_origin_login(self):
+        c = self.hosted()
+        headers = {"Origin": "null", "Sec-Fetch-Site": "same-origin"}
+        data = {"password": "wrong-password"}
+        for extra in ({}, {"Referer": BASE + ":443/login"}):
+            with self.subTest(extra=extra):
+                response = c.post("/login", headers=headers | extra, data=data)
+                self.assertEqual(response.status_code, 401)
+                self.assertEqual(response.headers["Referrer-Policy"], "same-origin")
+
+        for override in ({"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"},
+                         {"Origin": "https://other.fixture.ts.net"}, {"Host": "other.fixture.ts.net"},
+                         {"Referer": BASE + ":444/login"}, {"Referer": "https://user@" + HOST},
+                         {"Referer": BASE + r"/a\b"}):
+            with self.subTest(override=override):
+                self.assertEqual(c.post("/login", headers=headers | override, data=data).status_code, 403)
+        self.assertEqual(c.post("http://localhost/login", headers=headers, data=data).status_code, 403)
+
     def test_browser_boundary(self):
         c = self.hosted()
         self.assertEqual(c.post("/login", headers={"Origin": "null"}).status_code, 403)

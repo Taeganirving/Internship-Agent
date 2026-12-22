@@ -5,7 +5,7 @@ See backend/app/main.py, auth.py and database.py.
 - Import backend.app.main:app from the repository root. FastAPI lifespan(app) calls initialize_database() before serving and closes any active Apply session on shutdown.
 - GET / serves the protected dashboard HTML. See [login and API access](api.md#access).
 - GET /health queries internships and returns 200 JSON {"status":"healthy","database":"initialized"}, or 503 JSON {"status":"unhealthy","database":"unavailable"} if the query fails.
-- Swagger, ReDoc and schema URLs are disabled. Inspect app.openapi() in process. Access middleware sets no-store, no-referrer, nosniff and a same-origin content security policy.
+- Swagger, ReDoc and schema URLs are disabled. Inspect app.openapi() in process. Access middleware sets no-store, Referrer-Policy: same-origin, nosniff and a same-origin content security policy.
 - DATABASE_PATH overrides DB_PATH (backend/internships.db). Missing parent directories are created. get_connection() returns a caller-owned SQLite connection with sqlite3.Row results and foreign_keys enabled. initialize_database() creates missing tables, commits, prints a success message and closes even on failure. Startup adds missing columns and backfills activity in a single write transaction.
 - [Complete column and constraint inventory](data-model.md). User-started Apply sessions and API discovery jobs run in the background.
 
