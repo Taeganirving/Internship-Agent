@@ -50,7 +50,8 @@ class Scoring(unittest.TestCase):
 
 class IsolatedDatabase(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(os.environ, {"APP_ENV": "development"}, clear=True))
+        env = {"APP_ENV": "development", "PATH": os.environ.get("PATH", os.defpath)}
+        self.enterContext(patch.dict(os.environ, env, clear=True))
         folder = tempfile.TemporaryDirectory(dir=".")
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "test.db"
