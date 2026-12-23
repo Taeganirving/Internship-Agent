@@ -152,7 +152,7 @@ async def access(request: Request, call_next):
 
 @app.get("/")
 def home():
-    html = (ASSETS / "dashboard.html").read_text()
+    html = (ASSETS / "dashboard.html").read_text(encoding="utf-8")
     if auth.mode() == "local":
         html = re.sub('<span id="session-actions">.*?</span>', "<small>Local development</small>", html)
     return HTMLResponse(html)
@@ -174,7 +174,7 @@ def health():
 
 
 def login_page(message="", status=200):
-    content = (ASSETS / "login.html").read_text().replace("<!--status-->", message)
+    content = (ASSETS / "login.html").read_text(encoding="utf-8").replace("<!--status-->", message)
     return HTMLResponse(content, status)
 
 

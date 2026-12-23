@@ -29,10 +29,10 @@ class RenderSecurity(IsolatedDatabase):
     def test_static_sinks(self):
         for path in APP.rglob("*"):
             if path.suffix in {".js", ".html"}:
-                self.assertNotRegex(path.read_text(), r"(?i)\b(innerHTML|outerHTML|insertAdjacentHTML)\b|document\.write")
+                self.assertNotRegex(path.read_text(encoding="utf-8"), r"(?i)\b(innerHTML|outerHTML|insertAdjacentHTML)\b|document\.write")
             if path.suffix != ".py":
                 continue
-            source = path.read_text()
+            source = path.read_text(encoding="utf-8")
             tree = ast.parse(source)
             bindings = {}
             for stmt in ast.walk(tree):

@@ -203,7 +203,7 @@ class ReviewOwner(IsolatedDatabase):
 @unittest.skipUnless(shutil.which("node"), "Node required for offline dashboard fixture")
 class DashboardPrivacy(unittest.TestCase):
     def test_reveal_expiry_and_copy(self):
-        script = (main.ASSETS / "dashboard.js").read_text()
+        script = (main.ASSETS / "dashboard.js").read_text(encoding="utf-8")
         functions = script[script.index("function draft("):script.index("function listing(")]
         fixture = r"""
         const assert = require('node:assert/strict');

@@ -22,5 +22,5 @@ Before tagging, confirm each item with Taegan.
 - [ ] Live Apply retry reviewed by Taegan
 - [ ] Pixel review of the demo image for accuracy and privacy
 - [ ] License choice resolved (open)
-- [ ] Decide whether to pin Playwright (currently unpinned)
+- [ ] Confirm the Playwright pin before release
 - [ ] Taegan approves publication
